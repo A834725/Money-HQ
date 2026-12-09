@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f5f7">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Money HQ">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Money HQ</title>
+<style>
+:root{color-scheme:light;--bg:#f5f5f7;--card:#fff;--ink:#17181b;--muted:#777b84;--line:#e6e7eb;--blue:#2878e5;--green:#18865b;--red:#c64747;--shadow:0 2px 12px #1720330b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 0 calc(82px + env(safe-area-inset-bottom))}
+header{max-width:760px;margin:auto;padding:24px 18px 12px;display:flex;justify-content:space-between;align-items:center}h1{font-size:28px;letter-spacing:-.8px;margin:0;font-weight:750}.sub{color:var(--muted);font-size:13px;margin-top:4px}.wrap{max-width:760px;margin:auto;padding:0 14px}.hero{background:#fff;border:1px solid var(--line);border-radius:22px;padding:20px;margin:8px 0 14px;box-shadow:var(--shadow)}.eyebrow{font-size:11px;letter-spacing:1px;font-weight:700;color:var(--muted)}.net{font-size:36px;font-weight:750;letter-spacing:-1.3px;margin:7px 0 15px;font-variant-numeric:tabular-nums}.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}.stat{background:#f7f8fa;border-radius:13px;padding:12px}.stat small{display:block;color:var(--muted);font-size:12px}.stat strong{display:block;margin-top:5px;font-size:17px;font-variant-numeric:tabular-nums}.section{font-size:17px;font-weight:700;letter-spacing:-.3px;margin:22px 4px 10px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:15px;margin-bottom:11px;box-shadow:var(--shadow)}.account{display:flex;align-items:center;gap:12px}.symbol{width:38px;height:38px;border-radius:12px;background:#f0f3f8;display:grid;place-items:center;font-size:17px}.grow{flex:1;min-width:0}.account b{display:block}.hint{font-size:12px;color:var(--muted);margin-top:3px}.amount{font-weight:700;font-variant-numeric:tabular-nums}.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.bar{height:8px;border-radius:99px;background:#edf0f4;overflow:hidden;margin:12px 0 5px}.bar>i{display:block;height:100%;background:var(--blue);border-radius:99px}.tabs{position:fixed;z-index:5;bottom:0;left:0;right:0;background:#ffffffed;backdrop-filter:blur(16px);border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:4px}.tabs button{border:0;background:transparent;color:var(--muted);font-size:11px;flex:1;max-width:120px;padding:7px 2px;border-radius:12px}.tabs button.active{color:var(--blue);background:#edf4ff}.tabs span{display:block;font-size:19px;margin-bottom:2px}.view{display:none}.view.active{display:block}.btn{border:0;background:var(--blue);color:#fff;border-radius:12px;padding:13px 15px;font-weight:650;font-size:14px;width:100%;cursor:pointer}.btn.secondary{background:#eef1f5;color:#20242a}.btn.danger{background:#fff0f0;color:var(--red)}.btnrow{display:flex;gap:9px}.btnrow>*{flex:1}.field{margin:12px 0}.field label{display:block;font-size:12px;color:var(--muted);font-weight:650;margin-bottom:6px}.field input,.field select{width:100%;border:1px solid var(--line);background:#fafbfc;border-radius:11px;padding:12px;font:inherit;color:var(--ink);min-height:44px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.alloc{display:grid;grid-template-columns:1fr 76px;gap:10px;align-items:center;margin:10px 0}.alloc input{width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;text-align:right;font:inherit}.notice{font-size:12px;color:var(--muted);line-height:1.45}.pill{font-size:11px;color:var(--green);background:#eaf7f0;padding:5px 8px;border-radius:99px}.tx{padding:12px 0;border-bottom:1px solid var(--line)}.tx:last-child{border:0}.tx b{font-size:13px}.tx small{display:block;color:var(--muted);margin-top:3px}.positive{color:var(--green)}.negative{color:var(--red)}.empty{text-align:center;color:var(--muted);padding:22px 8px;font-size:13px}.hidden{display:none!important}.footer-note{text-align:center;color:var(--muted);font-size:11px;padding:18px 5px}
+</style>
+</head>
+<body>
+<header><div><h1>Money HQ</h1><div class="sub">Your money, clearly organised.</div></div><span class="pill">On-device</span></header>
+<main class="wrap">
+<section id="home" class="view active">
+ <div class="hero"><div class="eyebrow">TOTAL NET WORTH</div><div class="net" id="networth">€0.00</div><div class="stats"><div class="stat"><small>Total assets</small><strong id="assets">€0.00</strong></div><div class="stat"><small>Outstanding debt</small><strong id="debtSummary">€0.00</strong></div></div></div>
+ <div class="section">Your accounts</div><div id="accountCards"></div>
+ <div class="section">This month</div><div class="card"><div class="row"><span class="hint">Income received</span><b id="mIncome">€0.00</b></div><div class="row" style="margin-top:12px"><span class="hint">Cash saved</span><b id="mSaved" class="positive">€0.00</b></div><div class="row" style="margin-top:12px"><span class="hint">Invested</span><b id="mInvested">€0.00</b></div><div class="row" style="margin-top:12px"><span class="hint">Spending recorded</span><b id="mSpent">€0.00</b></div></div>
+ <div class="section">Recent activity</div><div class="card" id="recent"></div>
+</section>
+<section id="payday" class="view">
+ <div class="section">Payday allocator</div><div class="card">
+  <div class="field"><label>PAY CHEQUE AMOUNT (€)</label><input id="payAmount" type="number" min="0" step=".01" placeholder="e.g. 450.00"></div>
+  <div class="section" style="margin:18px 0 8px">Allocation percentages</div>
+  <div id="allocationFields"></div><div class="row"><span class="hint">Total allocation</span><b id="allocationTotal">100%</b></div>
+  <div class="bar"><i id="allocationBar" style="width:100%"></i></div><div id="allocationPreview"></div>
+  <button class="btn" id="recordPay">Record pay cheque & update totals</button>
+  <p class="notice">This updates your Money HQ records only. It does not move money between your bank accounts. Make the actual transfers in your banking apps.</p>
+ </div>
+ <div class="section">Quick spending entry</div><div class="card">
+  <div class="field"><label>AMOUNT (€)</label><input id="expenseAmount" type="number" min="0" step=".01" placeholder="e.g. 12.50"></div>
+  <div class="field"><label>CATEGORY</label><select id="expenseCategory"><option>Food & coffee</option><option>Social</option><option>Transport</option><option>Shopping</option><option>Golf & hobbies</option><option>Subscriptions</option><option>Other</option></select></div>
+  <div class="field"><label>NOTE (OPTIONAL)</label><input id="expenseNote" placeholder="What was it for?"></div>
+  <button class="btn secondary" id="recordExpense">Record spending from Revolut</button>
+ </div>
+</section>
+<section id="accounts" class="view">
+ <div class="section">Account balances</div><div class="card"><p class="notice">Enter or correct your current real-world balances here. These are manual balances, not live bank connections.</p><div id="balanceFields"></div><div class="field"><label>OUTSTANDING DEBT (€)</label><input id="debtInput" type="number" min="0" step=".01"></div><button class="btn" id="saveBalances">Save balances</button></div>
+ <div class="section">Data & backup</div><div class="card"><p class="notice">Your records are saved in this browser on this device. Export a backup regularly, especially before changing phones or clearing website data.</p><div class="btnrow"><button class="btn secondary" id="exportBtn">Export backup</button><button class="btn secondary" id="importBtn">Import backup</button></div><input id="importFile" type="file" accept="application/json" class="hidden"><p class="notice">CSV export of transactions is also available below.</p><button class="btn secondary" id="csvBtn">Export transactions CSV</button></div>
+ <div class="section">Reset</div><div class="card"><button class="btn danger" id="resetBtn">Erase all Money HQ data</button><p class="notice">This cannot be undone unless you have an exported backup.</p></div>
+</section>
+<section id="activity" class="view">
+ <div class="section">Transaction history</div><div class="card"><div class="row"><b>All recorded activity</b><button class="btn secondary" id="csvBtn2" style="width:auto;padding:8px 10px">Export CSV</button></div><div id="transactions"></div></div>
+</section>
+</main>
+<nav class="tabs"><button class="active" data-tab="home"><span>⌂</span>Home</button><button data-tab="payday"><span>＋</span>Payday</button><button data-tab="accounts"><span>▤</span>Accounts</button><button data-tab="activity"><span>↕</span>Activity</button></nav>
+<script>
+const KEY='moneyHQ.v1';
+const defaults={balances:{boi:0,revolut:0,vault:0,t212:0,debt:0},allocation:{boi:40,revolut:30,vault:20,t212:10},transactions:[]};
+let state=load();
+function load(){try{return {...structuredClone(defaults),...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){return structuredClone(defaults)}}
+function save(){localStorage.setItem(KEY,JSON.stringify(state));render()}
+const $=id=>document.getElementById(id);
+const money=n=>Number(n||0).toLocaleString('en-IE',{style:'currency',currency:'EUR'});
+const num=v=>Math.max(0,Number(v)||0);
+const monthKey=()=>new Date().toISOString().slice(0,7);
+function monthTx(){return state.transactions.filter(t=>t.date.slice(0,7)===monthKey())}
+function totals(){let tx=monthTx();return {income:tx.filter(t=>t.type==='pay').reduce((s,t)=>s+t.amount,0),saved:tx.filter(t=>t.type==='pay').reduce((s,t)=>s+t.parts.boi+t.parts.vault,0),invested:tx.filter(t=>t.type==='pay').reduce((s,t)=>s+t.parts.t212,0),spent:tx.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0)}}
+function render(){
+ let b=state.balances,assets=b.boi+b.revolut+b.vault+b.t212,net=assets-b.debt;
+ $('networth').textContent=money(net);$('assets').textContent=money(assets);$('debtSummary').textContent=money(b.debt);
+ const accts=[['boi','Bank of Ireland','Emergency & general savings','🏦'],['revolut','Revolut','Everyday spending','💳'],['vault','Future expenses vault','Planned purchases & bills','🎯'],['t212','Trading 212','Investments at current value','📈']];
+ $('accountCards').innerHTML=accts.map(([k,n,d,i])=>`<div class="card account"><div class="symbol">${i}</div><div class="grow"><b>${n}</b><div class="hint">${d}</div></div><div class="amount">${money(b[k])}</div></div>`).join('');
+ let t=totals();$('mIncome').textContent=money(t.income);$('mSaved').textContent=money(t.saved);$('mInvested').textContent=money(t.invested);$('mSpent').textContent=money(t.spent);
+ $('recent').innerHTML=state.transactions.length?state.transactions.slice(0,4).map(txHTML).join(''):'<div class="empty">No activity yet. Record your first payday.</div>';
+ $('transactions').innerHTML=state.transactions.length?state.transactions.map(txHTML).join(''):'<div class="empty">Your transaction history will appear here.</div>';
+ renderAllocPreview();
+}
+function txHTML(t){let sign=t.type==='expense'?'−':'+',label=t.type==='pay'?'Pay cheque':t.type==='expense'?t.category:'Balance adjustment';return `<div class="tx"><div class="row"><div><b>${label}</b><small>${new Date(t.date).toLocaleDateString('en-IE')} ${t.note?'· '+escapeHtml(t.note):''}</small></div><b class="${t.type==='expense'?'negative':'positive'}">${sign}${money(t.amount)}</b></div></div>`}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+const keys=['boi','revolut','vault','t212'],names=['BOI savings','Revolut spending','Future expenses vault','Trading 212'];
+function renderAllocFields(){
+ $('allocationFields').innerHTML=keys.map((k,i)=>`<div class="alloc"><label>${names[i]}</label><input data-alloc="${k}" type="number" min="0" max="100" step="1" value="${state.allocation[k]}"></div>`).join('');
+ document.querySelectorAll('[data-alloc]').forEach(el=>el.addEventListener('input',()=>{state.allocation[el.dataset.alloc]=num(el.value);renderAllocPreview()}));
+}
+function renderAllocPreview(){
+ let a=state.allocation,total=keys.reduce((s,k)=>s+num(a[k]),0),p=num($('payAmount')?.value);
+ $('allocationTotal').textContent=total+'%';$('allocationTotal').style.color=total===100?'var(--green)':'var(--red)';$('allocationBar').style.width=Math.min(100,total)+'%';
+ $('allocationPreview').innerHTML=keys.map((k,i)=>`<div class="row" style="margin:10px 0"><span class="hint">${names[i]} · ${num(a[k])}%</span><b>${money(p*num(a[k])/100)}</b></div>`).join('');
+ $('recordPay').disabled=!(p>0&&total===100);$('recordPay').style.opacity=$('recordPay').disabled?'.45':'1';
+}
+$('payAmount').addEventListener('input',renderAllocPreview);
+$('recordPay').addEventListener('click',()=>{let amount=num($('payAmount').value),sum=keys.reduce((s,k)=>s+num(state.allocation[k]),0);if(!amount||sum!==100)return alert('Enter a pay amount and make sure allocations total exactly 100%.');let parts={};keys.forEach(k=>parts[k]=Math.round(amount*num(state.allocation[k])/100*100)/100);let diff=Math.round((amount-Object.values(parts).reduce((a,v)=>a+v,0))*100)/100;parts.revolut=Math.round((parts.revolut+diff)*100)/100;keys.forEach(k=>state.balances[k]+=parts[k]);state.transactions.unshift({type:'pay',amount,parts,date:new Date().toISOString()});$('payAmount').value='';save();renderAllocPreview()});
+$('recordExpense').addEventListener('click',()=>{let amount=num($('expenseAmount').value);if(!amount)return alert('Enter an expense amount.');if(amount>state.balances.revolut)return alert('This expense is higher than your recorded Revolut balance. Update your balance or enter a smaller amount.');state.balances.revolut=Math.round((state.balances.revolut-amount)*100)/100;state.transactions.unshift({type:'expense',amount,category:$('expenseCategory').value,note:$('expenseNote').value,date:new Date().toISOString()});$('expenseAmount').value='';$('expenseNote').value='';save()});
+function renderBalanceFields(){$('balanceFields').innerHTML=[['boi','BOI savings'],['revolut','Revolut spending'],['vault','Future expenses vault'],['t212','Trading 212 investments']].map(([k,n])=>`<div class="field"><label>${n.toUpperCase()} (€)</label><input data-balance="${k}" type="number" min="0" step=".01" value="${state.balances[k]}"></div>`).join('');$('debtInput').value=state.balances.debt}
+$('saveBalances').addEventListener('click',()=>{document.querySelectorAll('[data-balance]').forEach(e=>state.balances[e.dataset.balance]=num(e.value));state.balances.debt=num($('debtInput').value);save();alert('Balances saved.')});
+function download(blob,name){let a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
+$('exportBtn').addEventListener('click',()=>download(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),'money-hq-backup.json'));
+$('importBtn').addEventListener('click',()=>$('importFile').click());
+$('importFile').addEventListener('change',async e=>{let f=e.target.files[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!x.balances||!x.allocation||!Array.isArray(x.transactions))throw Error();state=x;save();renderBalanceFields();renderAllocFields();alert('Backup restored.')}catch(err){alert('That backup file is not valid.')}e.target.value=''});
+function csv(){let rows=[['Date','Type','Amount','Category','Note'],...state.transactions.map(t=>[t.date,t.type,t.amount,t.category||'',t.note||''])];download(new Blob([rows.map(r=>r.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\n')],{type:'text/csv'}),'money-hq-transactions.csv')}
+$('csvBtn').addEventListener('click',csv);$('csvBtn2').addEventListener('click',csv);
+$('resetBtn').addEventListener('click',()=>{if(confirm('Permanently erase all Money HQ data on this device? Export a backup first if you need it.')){state=structuredClone(defaults);save();renderBalanceFields();renderAllocFields()}});
+document.querySelectorAll('[data-tab]').forEach(btn=>btn.addEventListener('click',()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('active',x===btn));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===btn.dataset.tab));if(btn.dataset.tab==='accounts')renderBalanceFields()}));
+renderAllocFields();renderBalanceFields();render();
+</script>
+<script>if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});</script>
+</body></html>
