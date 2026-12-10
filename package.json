@@ -1,1 +1,9 @@
-{"name":"money-hq","private":true,"type":"module","scripts":{"test":"node --test test/*.test.js"}}
+{
+  "name": "money-hq",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/update-shell.mjs --check && node --test test/*.test.js",
+    "shell": "node scripts/update-shell.mjs"
+  }
+}

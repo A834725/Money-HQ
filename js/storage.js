@@ -1,7 +1,13 @@
 import { KEY, LIMIT, keys, balanceKeys, balances, defaultCategories, validDate, today, percentageUnits, sum } from './finance.js';
 
-export const VERSION = 2;
-const ORIGINAL = KEY + '.before-v2';
+export const VERSION = 3;
+export const ORIGINAL = KEY + '.before-v2';
+export const BEFORE_RESTORE = KEY + '.before-restore';
+
+export function withStorageLock(task) {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(KEY, task) : Promise.resolve().then(task);
+}
 export const initial = () => ({
   version: VERSION, balances: balances(), allocation: { boi: 40, revolut: 30, vault: 20, t212: 10 },
   transactions: [], goals: [], budgets: [], recurring: [], presets: [], categories: [...defaultCategories],
@@ -58,10 +64,24 @@ function transaction(t) {
   }
   if (type === 'transfer') result.to = oneOf(t.to, keys.filter(k => k !== result.account), 'destination');
   if (type === 'expense') result.category = string(t.category, 'category', 80);
+  if (t.portfolioResult !== undefined) {
+    if (t.portfolioResult !== true || result.account !== 't212' || !['income', 'expense'].includes(type)) fail('portfolio result');
+    result.portfolioResult = true;
+  }
   return result;
 }
 function migrate(old) {
-  const convert = (v, k) => typeof v === 'number' && Number.isFinite(v) ? integer(Math.round(v * 100), k) : fail(k);
+  function convert(value, label) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > LIMIT / 100) fail(label);
+    // Convert the shortest decimal representation of the old number and round ties away from zero.
+    const [digits, exponent = '0'] = Math.abs(value).toString().split('e');
+    const [whole, fraction = ''] = digits.split('.');
+    const scale = 2 + Number(exponent) - fraction.length;
+    const coefficient = BigInt(whole + fraction);
+    const divisor = scale < 0 ? 10n ** BigInt(-scale) : 1n;
+    const rounded = scale < 0 ? (coefficient + divisor / 2n) / divisor : coefficient * 10n ** BigInt(scale);
+    return integer(value < 0 ? -Number(rounded) : Number(rounded), label);
+  }
   const oldAllocation = byKeys(old.allocation, keys, (v, k) => {
     if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) fail(k);
     return v;
@@ -84,7 +104,9 @@ function migrate(old) {
 export function validate(data) {
   if (!object(data)) fail('backup');
   if (data.version === undefined || data.version === 1) return validate(migrate(data));
-  if (data.version !== VERSION) fail('schema version');
+  if (data.version !== 2 && data.version !== VERSION) fail('schema version');
+  let contributionCount = 0;
+  let paymentCount = 0;
   const result = {
     version: VERSION,
     balances: byKeys(data.balances, balanceKeys, (v, k) => integer(v, k, k === 'debt' ? 0 : -LIMIT)),
@@ -93,18 +115,25 @@ export function validate(data) {
     categories: unique(list(data.categories, 'categories').map(v => string(v, 'category', 80)), x => x),
     goals: unique(list(data.goals, 'goals').map(g => {
       if (!object(g)) fail('goal');
+      const entries = list(g.contributions, 'contributions');
+      contributionCount += entries.length;
+      if (contributionCount > 25000) fail('total contribution count');
       return { id: id(g.id), name: string(g.name, 'goal name', 80), kind: oneOf(g.kind, ['standard', 'emergency'], 'goal type'),
         target: integer(g.target, 'goal target', 1), account: oneOf(g.account, ['boi', 'vault'], 'goal account'),
         deadline: g.deadline === null ? null : date(g.deadline),
-        contributions: unique(list(g.contributions, 'contributions').map(c => {
+        contributions: unique(entries.map(c => {
           if (!object(c)) fail('contribution');
           return { id: id(c.id), date: past(c.date), amount: integer(c.amount, 'contribution', 1) };
         })) };
     })),
     recurring: unique(list(data.recurring, 'recurring expenses').map(b => {
       if (!object(b)) fail('recurring expense');
+      const paid = list(b.paid === undefined ? [] : b.paid, 'paid dates');
+      paymentCount += paid.length;
+      if (paymentCount > 25000) fail('total paid date count');
       return { id: id(b.id), name: string(b.name, 'bill name', 80), amount: integer(b.amount, 'bill amount', 1),
-        due: date(b.due), frequency: oneOf(b.frequency, ['weekly', 'monthly', 'yearly'], 'frequency') };
+        due: date(b.due), frequency: oneOf(b.frequency, ['weekly', 'monthly', 'yearly'], 'frequency'),
+        paid: unique(paid.map(date), value => value) };
     })),
     budgets: unique(list(data.budgets, 'budgets').map(b => {
       if (!object(b)) fail('budget');
@@ -119,6 +148,11 @@ export function validate(data) {
     privacy: oneOf(data.privacy, [true, false], 'privacy preference'),
     historyStart: past(data.historyStart),
   };
+  const categories = new Set(result.categories);
+  for (const entry of result.transactions) if (entry.type === 'expense') categories.add(entry.category);
+  for (const budget of result.budgets) categories.add(budget.category);
+  result.categories = list(categories.size ? [...categories] : [...defaultCategories], 'categories');
+
   // Bound aggregate exposure so cent arithmetic stays exact even for adversarial backups.
   const exposure = Object.values(result.balances).map(Math.abs);
   for (const t of result.transactions) {
@@ -126,24 +160,30 @@ export function validate(data) {
     if (t.parts) exposure.push(...Object.values(t.parts).map(Math.abs));
   }
   for (const goal of result.goals) {
+    exposure.push(goal.target);
     for (const contribution of goal.contributions) exposure.push(contribution.amount);
   }
+  for (const budget of result.budgets) exposure.push(budget.amount);
+  for (const bill of result.recurring) exposure.push(bill.amount * 5);
   if (sum(exposure) > 1e15) fail('aggregate amount');
   return result;
 }
 
-export function open(storage) {
+export function open(storage, getStorage = () => globalThis.localStorage) {
   let raw = null;
   let state;
   let error;
   try {
+    storage ??= getStorage();
     raw = storage.getItem(KEY);
     if (raw === null) state = initial();
     else {
       const decoded = JSON.parse(raw);
       state = validate(decoded);
       if (decoded.version !== VERSION) {
-        if (storage.getItem(ORIGINAL) === null) storage.setItem(ORIGINAL, raw);
+        if ((decoded.version === undefined || decoded.version === 1) && storage.getItem(ORIGINAL) === null) {
+          storage.setItem(ORIGINAL, raw);
+        }
         if (storage.getItem(KEY) !== raw) throw Error('Records changed in another tab. Reload Money HQ.');
         const migrated = JSON.stringify(state);
         storage.setItem(KEY, migrated);
@@ -151,19 +191,38 @@ export function open(storage) {
       }
     }
   } catch (issue) {
-    state = initial();
-    error = issue.message;
+    state ??= initial();
+    error = issue instanceof SyntaxError ? 'The stored JSON is unreadable.' : issue.message;
   }
   return {
     state, error,
     rawBackup: () => raw,
-    write(candidate, recover = false) {
-      if (error && !recover) throw Error('Restore a validated backup to resume editing.');
+    originalBackup: () => storage?.getItem(ORIGINAL),
+    previousBackup: () => storage?.getItem(BEFORE_RESTORE),
+    write(candidate, restore = false) {
+      if (error && !restore) throw Error('Restore a validated backup to resume editing.');
+      if (!storage) throw Error('Browser storage is unavailable.');
       if (storage.getItem(KEY) !== raw) throw Error('Records changed in another tab. Reload before saving.');
       const checked = validate(candidate);
       const encoded = JSON.stringify(checked);
-      if (error && raw !== null && storage.getItem(ORIGINAL) === null) storage.setItem(ORIGINAL, raw);
-      storage.setItem(KEY, encoded);
+      const replacing = restore && raw !== null && raw !== encoded;
+      const previous = replacing ? storage.getItem(BEFORE_RESTORE) : null;
+      if (replacing) {
+        try {
+          storage.setItem(BEFORE_RESTORE, raw);
+        } catch {
+          throw Error('There is not enough browser storage to keep a copy of the current records. Export the current data before freeing space.');
+        }
+      }
+      try {
+        storage.setItem(KEY, encoded);
+      } catch (issue) {
+        if (replacing) {
+          if (previous === null) storage.removeItem(BEFORE_RESTORE);
+          else storage.setItem(BEFORE_RESTORE, previous);
+        }
+        throw issue;
+      }
       raw = encoded;
       error = null;
       this.error = null;
@@ -171,7 +230,9 @@ export function open(storage) {
       return checked;
     },
     erase() {
+      if (!storage) throw Error('Browser storage is unavailable.');
       if (storage.getItem(KEY) !== raw) throw Error('Records changed in another tab. Reload before erasing.');
+      storage.removeItem(BEFORE_RESTORE);
       storage.removeItem(ORIGINAL);
       storage.removeItem(KEY);
       raw = null;
