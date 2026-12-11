@@ -22,12 +22,13 @@
       <button class="icon-button" id="settings" type="button" aria-label="Settings"><span class="settings-icon" aria-hidden="true"></span></button>
     </div>
   </header>
-  <div id="storage-error" role="alert" hidden></div>
+  <div id="storage-error" class="local-status" role="alert" hidden></div>
+  <div id="offline-notice" class="local-status" role="status" hidden></div>
   <main id="main" tabindex="-1"></main>
   <nav id="nav" aria-label="Main navigation"></nav>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <form id="form">
-      <div class="dialog-heading"><h2 id="dialog-title"></h2><button class="icon-button" type="button" id="close" aria-label="Close">×</button></div>
+      <div class="dialog-heading"><h2 id="dialog-title"></h2><button class="icon-button" type="button" id="close" aria-label="Close" autofocus>×</button></div>
       <div id="fields"></div>
       <p class="form-error" id="form-error" role="alert"></p>
       <div class="form-actions"><button class="danger" id="remove" type="button" hidden>Delete</button><button class="primary" type="submit" id="submit">Save</button></div>

@@ -13,12 +13,12 @@ export const balances = (value = 0) => Object.fromEntries(balanceKeys.map(key =>
 export const format = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
 export const euros = cents => (cents / 100).toFixed(2);
 export const LIMIT = 1_000_000_000_000;
-export function cents(value) {
-  const match = /^(-?)(\d{1,11})(?:[.,](\d{1,2}))?$/.exec(String(value).trim());
+export function cents(value, limitMultiplier = 1) {
+  const match = /^(-?)(?:(\d{1,11})(?:[.,](\d{0,2}))?|[.,](\d{1,2}))$/.exec(String(value).trim());
   if (!match) throw Error('Enter a euro amount with up to two decimal places.');
-  const result = Number(match[2]) * 100 + Number((match[3] || '').padEnd(2, '0'));
-  if (result > LIMIT) throw Error('Amount exceeds the supported range.');
-  return match[1] ? -result : result;
+  const result = Number(match[2] || 0) * 100 + Number((match[3] || match[4] || '').padEnd(2, '0'));
+  if (result > LIMIT * limitMultiplier) throw Error('Amount exceeds the supported range.');
+  return match[1] && result ? -result : result;
 }
 
 const irishDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -44,7 +44,11 @@ export function shiftMonth(date, n) {
   d.setUTCDate(Math.min(day, end));
   return d.toISOString().slice(0, 10);
 }
-export const monthEnd = date => shiftDay(shiftMonth(date.slice(0, 7) + '-01', 1), -1);
+export const monthEnd = date => {
+  const d = asDate(date.slice(0, 7) + '-01');
+  d.setUTCMonth(d.getUTCMonth() + 1, 0);
+  return d.toISOString().slice(0, 10);
+};
 export const uid = () => crypto.randomUUID();
 
 export function percentageUnits(weights) {
@@ -83,12 +87,18 @@ export function impact(t) {
   return delta;
 }
 export function editTransaction(state, entry, id = entry?.id) {
-  const previous = state.transactions.find(t => t.id === id);
+  if (!id || (entry && entry.id !== id)) throw Error('Invalid transaction ID.');
+  if (entry?.type === 'transfer' && (!keys.includes(entry.account) || !keys.includes(entry.to) || entry.account === entry.to)) {
+    throw Error('Choose two different accounts for the transfer.');
+  }
+  const index = state.transactions.findIndex(t => t.id === id);
+  const previous = state.transactions[index];
+  if (!entry && !previous) throw Error('The transaction no longer exists.');
   const removed = previous ? impact(previous) : balances();
   const added = entry ? impact(entry) : balances();
   for (const key of balanceKeys) state.balances[key] += added[key] - removed[key];
-  state.transactions = state.transactions.filter(t => t.id !== id);
-  if (entry) state.transactions.unshift(entry);
+  if (index >= 0) state.transactions.splice(index, 1, ...(entry ? [entry] : []));
+  else state.transactions.unshift(entry);
 }
 export const net = b => sum(keys.map(k => b[k])) - b.debt;
 export function history(state, dates) {
@@ -102,29 +112,60 @@ export function history(state, dates) {
     return { date, amount };
   }).reverse();
 }
-export function monthly(state, month) {
+export function historySeries(state, start, end) {
+  const span = daysBetween(start, end);
+  const dates = new Set([start, end]);
+  if (span <= 100) {
+    for (let day = 1; day < span; day++) dates.add(shiftDay(start, day));
+  } else {
+    for (const entry of state.transactions) {
+      const day = transactionDay(entry);
+      if (day > start && day < end) dates.add(day);
+    }
+    const interval = Math.ceil(span / 50);
+    for (let day = interval; day < span; day += interval) dates.add(shiftDay(start, day));
+  }
+  const points = history(state, dates).map(p => ({
+    ...p, position: span ? daysBetween(start, p.date) / span : 0.5,
+  }));
+  if (points.length <= 110) return points;
+  const buckets = new Map();
+  for (const point of points.slice(1, -1)) {
+    const key = Math.floor(point.position * 50);
+    const bucket = buckets.get(key) || { low: point, high: point };
+    if (point.amount < bucket.low.amount) bucket.low = point;
+    if (point.amount > bucket.high.amount) bucket.high = point;
+    buckets.set(key, bucket);
+  }
+  return [points[0], ...[...buckets.values()].flatMap(({ low, high }) =>
+    low === high ? [low] : low.date < high.date ? [low, high] : [high, low]), points.at(-1)];
+}
+export const transactionDay = t => t.date.slice(0, 10);
+export function monthly(state, month, through = monthEnd(month)) {
   const result = { income: 0, spending: 0, savings: 0, invested: 0, categories: new Map() };
   for (const t of state.transactions) {
-    if (!t.date.startsWith(month)) continue;
+    if (!t.date.startsWith(month) || transactionDay(t) > through) continue;
     if (t.type === 'expense') {
       result.spending += t.amount;
       result.categories.set(t.category, (result.categories.get(t.category) || 0) + t.amount);
     }
-    if (t.type === 'pay' || t.type === 'income') result.income += t.amount;
+    if (t.type === 'pay') result.income += sum(Object.values(t.parts));
+    if (t.type === 'income') result.income += t.amount;
     const delta = impact(t);
     if (['pay', 'transfer', 'income', 'expense'].includes(t.type)) {
       result.savings += delta.boi + delta.vault;
-      result.invested += delta.t212;
+      if (!t.portfolioResult) result.invested += delta.t212;
     }
   }
   return result;
 }
 export function goalProgress(goal, date = today()) {
-  const saved = sum(goal.contributions.filter(c => c.date <= date).map(c => c.amount));
+  const entries = goal.contributions.filter(c => c.date <= date);
+  const saved = sum(entries.map(c => c.amount));
   const remaining = Math.max(0, goal.target - saved);
   const months = goal.deadline ? Math.max(1, daysBetween(date, goal.deadline) / 30.4375) : null;
-  const first = goal.contributions.map(c => c.date).sort()[0];
-  const pace = first ? saved / Math.max(1, daysBetween(first, date) / 30.4375) : 0;
+  const dates = [...new Set(entries.map(c => c.date))].sort();
+  const pace = dates.length > 1 ? saved / Math.max(1, daysBetween(dates[0], date) / 30.4375) : 0;
   const days = pace ? Math.ceil(remaining / pace * 30.4375) : Infinity;
   return { saved, remaining, monthly: months ? Math.ceil(remaining / months) : null,
     estimated: !remaining ? date : days < 36525 ? shiftDay(date, days) : null };
@@ -139,37 +180,84 @@ export function nextBill(bill, date = today()) {
   if (shiftMonth(due, n) < date) n += period;
   return shiftMonth(due, n);
 }
+export function billOccurrences(bill, start, end) {
+  const dates = [];
+  let due = nextBill(bill, start);
+  while (validDate(due) && due <= end) {
+    dates.push(due);
+    const following = shiftDay(due, 1);
+    if (!validDate(following)) break;
+    due = nextBill(bill, following);
+  }
+  return dates;
+}
+export function nextUnpaidBill(bill, start = today()) {
+  const paid = new Set(bill.paid ?? []);
+  let due = nextBill(bill, start);
+  while (validDate(due) && paid.has(due)) {
+    const following = shiftDay(due, 1);
+    if (!validDate(following)) return null;
+    due = nextBill(bill, following);
+  }
+  return validDate(due) ? due : null;
+}
 export function upcomingBills(recurring, start, end) {
   return recurring.flatMap(bill => {
-    const dates = [];
-    let due = nextBill(bill, start);
-    while (due <= end) {
-      dates.push({ ...bill, date: due });
-      due = nextBill(bill, shiftDay(due, 1));
-    }
-    return dates;
+    const paid = new Set(bill.paid ?? []);
+    return billOccurrences(bill, start, end).filter(date => !paid.has(date)).map(date => ({ ...bill, date }));
   });
 }
 export function suggestion(state, amount, date = today()) {
+  if (!Number.isSafeInteger(amount) || amount <= 0 || amount > LIMIT) throw Error('Enter a positive pay amount.');
   const bills = sum(upcomingBills(state.recurring, date, shiftDay(date, 29)).map(b => b.amount));
-  const billsGap = Math.max(0, bills - Math.max(0, state.balances.vault - reserved(state, 'vault')));
-  const goalNeed = account => sum(state.goals.filter(g => g.account === account)
-    .map(g => goalProgress(g, date).monthly || 0));
-  const vaultGoals = goalNeed('vault');
-  const boiGoals = goalNeed('boi');
-  const billWeight = Math.min(100, Math.ceil(billsGap / amount * 100));
-  const vault = Math.min(100, billWeight + Math.ceil(vaultGoals / amount * 100));
-  const boi = Math.min(100 - vault, Math.ceil(boiGoals / amount * 100));
-  const t212 = Math.min(100 - vault - boi, Math.floor(state.allocation.t212));
-  return { weights: { vault, boi, t212, revolut: 100 - vault - boi - t212 },
-    billsGap, goals: vaultGoals + boiGoals };
+  const billsGap = Math.max(0, bills - Math.max(0, state.balances.vault - reserved(state, 'vault', date)));
+  const reserveGap = account => {
+    const earmarked = reserved(state, account, date);
+    return earmarked ? Math.max(0, earmarked - state.balances[account]) : 0;
+  };
+  const needs = ['vault', 'boi'].map(account => ({
+    account, reserve: reserveGap(account),
+    goal: sum(state.goals.filter(g => g.account === account).map(g => goalProgress(g, date).monthly || 0)),
+  }));
+  let remaining = 10000;
+  const weights = {};
+  for (const { account, reserve, goal } of needs) {
+    const need = reserve + goal + (account === 'vault' ? billsGap : 0);
+    // Round up to the nearest basis point, capped by the remaining share of this pay.
+    const capped = BigInt(Math.min(need, amount));
+    const units = Math.min(remaining, Number((capped * 10000n + BigInt(amount) - 1n) / BigInt(amount)));
+    weights[account] = units / 100;
+    remaining -= units;
+  }
+  const investing = Math.min(remaining, percentageUnits(state.allocation).t212);
+  weights.t212 = investing / 100;
+  weights.revolut = (remaining - investing) / 100;
+  const parts = split(amount, weights);
+  const shortfall = sum(needs.map(({ account, reserve, goal }) =>
+    Math.max(0, reserve + goal + (account === 'vault' ? billsGap : 0) - parts[account])));
+  return { weights, billsGap, goals: sum(needs.map(n => n.goal)), reserveGap: sum(needs.map(n => n.reserve)), shortfall };
 }
-export const reserved = (state, account) => sum(state.goals.filter(g => g.account === account)
-  .flatMap(g => g.contributions.map(c => c.amount)));
+export function reserved(state, account, date = today()) {
+  let total = 0;
+  for (const goal of state.goals) {
+    if (goal.account !== account) continue;
+    for (const entry of goal.contributions) if (entry.date <= date) total += entry.amount;
+  }
+  return total;
+}
+
+export function allowance(budgets, spending, date) {
+  const remaining = Math.max(0, sum(budgets.map(b => b.amount)) - spending);
+  const days = daysBetween(date, monthEnd(date)) + 1;
+  const daily = Math.floor(remaining / days);
+  const upcoming = Number(BigInt(remaining) * BigInt(Math.min(days, 7)) / BigInt(days));
+  return { daily, upcoming };
+}
+
 export function investmentFlows(state) {
   let contributed = 0, withdrawn = 0;
   for (const t of state.transactions) {
-    if (t.type === 'adjustment') continue;
+    if (t.type === 'adjustment' || t.portfolioResult) continue;
     const flow = impact(t).t212;
     contributed += Math.max(0, flow);
     withdrawn += Math.max(0, -flow);
@@ -177,10 +265,18 @@ export function investmentFlows(state) {
   return { contributed, withdrawn };
 }
 export function project({ cash, portfolio, income = 0, spending = 0, savings = income - spending, contribution, rate, years }) {
-  const monthlyRate = (1 + rate / 100) ** (1 / 12) - 1;
+  if (![1, 5, 10].includes(years) || !Number.isFinite(rate) || rate < -99 || rate > 100) {
+    throw Error('Use a supported horizon and an annual return between −99% and 100%.');
+  }
+  const logMonthlyRate = Math.log1p(rate / 100) / 12;
+  const round = value => Math.sign(value) * Math.round(Math.abs(value));
+  const liability = Math.min(0, portfolio);
   return Array.from({ length: years * 12 + 1 }, (_, month) => {
-    const growth = (1 + monthlyRate) ** month;
-    const invested = portfolio * growth + contribution * (monthlyRate ? (growth - 1) / monthlyRate : month);
-    return { month, portfolio: Math.round(invested), amount: Math.round(cash + month * (savings - contribution) + invested) };
+    const logGrowth = logMonthlyRate * month;
+    const growth = Math.exp(logGrowth);
+    const annuity = logMonthlyRate ? Math.expm1(logGrowth) / Math.expm1(logMonthlyRate) : month;
+    const invested = Math.max(0, portfolio) * growth + contribution * annuity + liability;
+    const liquid = cash + month * (savings - contribution);
+    return { month, portfolio: round(invested), cash: liquid, amount: round(liquid + invested) };
   });
 }

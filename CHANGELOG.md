@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.1
+
+- Reconciled migrated pay totals to booked cents, preserved fractional and saved payday defaults and reported shortfalls using the final rounded split.
+- Compared equivalent month-to-date periods, retained extrema in sampled charts and clarified month-end allowance and goal funding status.
+- Added editable balance corrections, payment marks for recurring expenses and explicit Trading 212 portfolio income and fee treatment.
+- Preserved prior data on failed migration or restore, added a downloadable pre-restore copy, serialised supported cross-tab writes and upgraded existing backups to data format 3.
+- Improved small-screen money entry, dialog focus, transaction list performance, chart privacy and spreadsheet safety.
+- Verified release assets before service worker installation and added mobile browser coverage for interrupted updates, offline writes and stale tabs.
+
 ## 2.0.0
 
 - Redesigned Money HQ for iPhone with a responsive dashboard, bottom navigation, light and dark themes, system appearance and a privacy toggle.

@@ -11,17 +11,21 @@ async function serve() {
   const types = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
     '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
   let online = true;
+  const overrides = new Map();
   const server = createServer(async (request, response) => {
     if (!online) {
       request.socket.destroy();
       return;
     }
     const pathname = new URL(request.url, 'http://localhost').pathname;
+    if (pathname === '/release-check.html') return response.writeHead(200, {
+      'Content-Type': 'text/html', 'Cache-Control': 'no-store',
+    }).end('<!doctype html><title>Release check</title>');
     const asset = pathname.slice(subpath.length) || 'index.html';
     const type = types[extname(asset)];
     if (!pathname.startsWith(subpath) || !type || !/^(?:js\/)?[\w.-]+$/.test(asset)) return response.writeHead(404).end();
     try {
-      const file = await readFile(resolve(__dirname, '..', asset));
+      const file = overrides.get(asset) ?? await readFile(resolve(__dirname, '..', asset));
       response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }).end(file);
     } catch { response.writeHead(404).end(); }
   });
@@ -30,6 +34,7 @@ async function serve() {
   return {
     url: 'http://127.0.0.1:' + server.address().port + subpath,
     disconnect: () => { online = false; },
+    override: (name, value) => value === undefined ? overrides.delete(name) : overrides.set(name, value),
     close: () => server.close(),
   };
 }
@@ -49,7 +54,7 @@ async function run() {
     if (!process.env.MONEY_HQ_URL) server = await serve();
     const base = process.env.MONEY_HQ_URL || server.url;
     const context = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: browserName });
-    const page = await context.newPage();
+    let page = await context.newPage();
     page.setDefaultTimeout(7000);
     const errors = [];
     const dialogMessages = [];
@@ -66,10 +71,13 @@ async function run() {
     const state = () => page.evaluate(() => JSON.parse(localStorage.getItem('moneyHQ.v1')));
     const openTab = name => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
     const modal = page.getByRole('dialog');
-    const save = () => modal.getByRole('button', { name: 'Save', exact: true }).click();
+    const save = async (closes = true) => {
+      await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+      if (closes) await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    };
     const chart = page.getByRole('slider');
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
-    assert.equal((await state()).version, 2);
+    assert.equal((await state()).version, 3);
     assert.equal((await state()).balances.revolut, 4000);
     assert.match(await page.locator('#main').innerText(), /€150.00/);
     await page.getByRole('button', { name: 'All', exact: true }).click();
@@ -87,13 +95,14 @@ async function run() {
     assert.equal((await state()).balances.boi, 11018);
     assert.equal((await state()).balances.revolut, 2982);
     await page.getByLabel('Search').fill('Transfer');
-    assert.equal(await page.getByRole('button', { name: 'Edit', exact: true }).count(), 1);
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    assert.equal(await page.getByRole('button', { name: /^Edit transfer/ }).count(), 1);
+    await page.getByRole('button', { name: /^Edit transfer/ }).click();
     await modal.getByLabel('Amount (€)').fill('6.42');
     await save();
     assert.equal((await state()).balances.boi, 10642);
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('button', { name: /^Edit transfer/ }).click();
     await modal.getByRole('button', { name: 'Delete', exact: true }).click();
+    await modal.waitFor({ state: 'hidden' });
     assert.equal((await state()).balances.boi, 10000);
 
     await openTab('Goals');
@@ -109,7 +118,8 @@ async function run() {
     assert.equal((await state()).goals[0].contributions[0].amount, 2000);
     await page.getByRole('button', { name: 'Add contribution' }).click();
     await modal.getByLabel('Amount (€)').fill('90');
-    await save();
+    await save(false);
+    await modal.locator('#form-error').waitFor();
     assert.match(await modal.locator('#form-error').innerText(), /unreserved/);
     await modal.getByRole('button', { name: 'Close', exact: true }).click();
 
@@ -120,6 +130,7 @@ async function run() {
     assert.match(await page.locator('#main').innerText(), /Daily allowance/);
     await page.getByRole('button', { name: 'Add', exact: true }).last().click();
     await modal.getByLabel('Expense name').fill('College travel');
+    await modal.getByLabel('Repeats').selectOption('yearly');
     await modal.getByLabel('Amount (€)').fill('18');
     await save();
     assert.match(await page.locator('#main').innerText(), /College travel/);
@@ -128,16 +139,28 @@ async function run() {
     await page.getByLabel('Pay received (€)').fill('100.01');
     await page.getByRole('button', { name: 'Suggest allocation' }).click();
     assert.match(await page.locator('#suggestion-detail').innerText(), /€18.00/);
+    await openTab('Spending');
+    await page.getByRole('button', { name: 'Payments', exact: true }).click();
+    await modal.getByRole('button', { name: 'Mark paid', exact: true }).click();
+    await modal.getByRole('button', { name: 'Undo paid', exact: true }).waitFor();
+    assert.equal((await state()).recurring[0].paid.length, 1);
+    await modal.getByRole('button', { name: 'Close', exact: true }).click();
+    await openTab('Payday');
+    await page.getByRole('button', { name: 'Suggest allocation' }).click();
+    assert.match(await page.locator('#suggestion-detail').innerText(), /€0.00 in bills/);
     await page.getByRole('button', { name: 'Save preset' }).click();
     await modal.getByLabel('Preset name').fill('Term time');
     await save();
+    const savedDefaults = (await state()).allocation;
     await page.getByRole('button', { name: 'Record pay cheque' }).click();
+    await page.getByRole('status').getByText('Pay cheque recorded.').waitFor();
     assert.equal((await state()).transactions[0].amount, 10001);
+    assert.deepEqual((await state()).allocation, savedDefaults);
     assert.equal((await state()).presets[0].name, 'Term time');
 
     await openTab('Plan');
     await page.getByRole('button', { name: 'Set opening basis' }).click();
-    await modal.getByLabel('Unrecorded net capital (€)').fill('10.00');
+    await modal.getByLabel('Unrecorded net capital (€)', { exact: true }).fill('10.00');
     await save();
     assert.match(await page.locator('#main').innerText(), /Gain \/ loss/);
     await page.getByRole('button', { name: 'Forecast' }).click();
@@ -146,11 +169,15 @@ async function run() {
     await page.getByLabel('Monthly income (€)').fill('100');
     await page.getByLabel('Monthly spending (€)').fill('75');
     await page.getByLabel('Monthly investment (€)').fill('15');
+    await page.getByRole('button', { name: 'Investments', exact: true }).click();
+    await page.getByRole('button', { name: 'Forecast', exact: true }).click();
+    assert.equal(await page.getByLabel('Monthly investment (€)').inputValue(), '15');
     await page.getByRole('button', { name: 'Update projection' }).click();
     assert.match(await page.locator('#projection-summary').innerText(), /10-year projection at 8%/);
 
     await page.getByRole('button', { name: 'Privacy mode' }).click();
-    assert.equal(await page.locator('#projection-value').innerText(), '€••••');
+    await page.waitForFunction(() => document.getElementById('projection-value').textContent === '€••••');
+    assert.equal(await page.getByRole('slider').count(), 0);
     await page.getByRole('button', { name: 'Settings' }).click();
     await modal.getByLabel('Appearance').selectOption('dark');
     await save();
@@ -168,6 +195,8 @@ async function run() {
     await modal.waitFor({ state: 'hidden' });
     assert.equal((await state()).balances.revolut, 4000);
     assert.equal((await state()).goals.length, 0);
+    const recovery = await page.evaluate(() => JSON.parse(localStorage.getItem('moneyHQ.v1.before-restore')));
+    assert.equal(recovery.goals[0].name, 'Emergency reserve');
     assert.equal(dialogMessages.length, 2);
     assert.equal(errors.length, 0, errors.join('\n'));
 
@@ -178,10 +207,85 @@ async function run() {
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, tab + ' at ' + width);
       }
     }
+    await openTab('Overview');
+    await page.getByRole('button', { name: 'Edit balances' }).click();
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert.equal(await modal.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await modal.getByLabel('Outstanding debt (€)').fill('12');
+    await save();
+    await openTab('Activity');
+    await page.getByLabel('Search').fill('adjustment');
+    await page.getByRole('button', { name: /^Edit balance adjustment/ }).click();
+    const correction = modal.getByLabel('Signed change (€)', { exact: true });
+    await correction.fill('8.50');
+    await modal.getByRole('button', { name: 'Change sign for Signed change (€)' }).click();
+    assert.equal(await correction.inputValue(), '-8.50');
+    await modal.getByRole('button', { name: 'Change sign for Signed change (€)' }).click();
+    await save();
+    assert.equal((await state()).balances.debt, 850);
+    await page.getByRole('button', { name: /^Edit balance adjustment/ }).click();
+    await modal.getByRole('button', { name: 'Delete', exact: true }).click();
+    await modal.waitFor({ state: 'hidden' });
+    assert.equal((await state()).balances.debt, 0);
+
+    const other = await context.newPage();
+    await other.goto(base);
+    await other.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Privacy mode' }).click();
+    await page.getByRole('button', { name: 'Privacy mode', pressed: true }).waitFor();
+    await other.getByRole('button', { name: 'Privacy mode' }).click();
+    await other.getByRole('status').getByText('Records changed in another tab.', { exact: false }).waitFor();
+    assert.equal((await state()).privacy, true);
+    await other.close();
+
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.reload();
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-    assert.ok(await page.evaluate(async () => caches.has('money-hq-shell:' + (await navigator.serviceWorker.ready).scope + ':2.0.0')));
+    const oldCache = await page.evaluate(async () => {
+      const prefix = 'money-hq-shell:' + (await navigator.serviceWorker.ready).scope + ':';
+      return (await caches.keys()).find(key => key.startsWith(prefix));
+    });
+    assert.ok(oldCache);
+    if (server) {
+      const worker = await readFile(resolve(__dirname, '../sw.js'), 'utf8');
+      const staged = worker.replace(/const REVISION = '[^']+';/, "const REVISION = 'update-check';");
+      const waitForWorker = expected => page.evaluate(async expected => {
+        const registration = await navigator.serviceWorker.ready;
+        const state = new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(Error('Worker did not become ' + expected)), 6000);
+          registration.addEventListener('updatefound', () => {
+            const worker = registration.installing;
+            const monitor = () => {
+              if (worker.state === expected) { clearTimeout(timer); resolve(worker.state); }
+            };
+            worker.addEventListener('statechange', monitor);
+            monitor();
+          }, { once: true });
+        });
+        await registration.update();
+        return state;
+      }, expected);
+      server.override('styles.css', 'body { color: red }');
+      server.override('sw.js', staged);
+      assert.equal(await waitForWorker('redundant'), 'redundant');
+      assert.ok(await page.evaluate(key => caches.has(key), oldCache));
+      server.override('styles.css');
+      // Change script bytes again so WebKit retries installation.
+      server.override('sw.js', staged + '\n// Verified retry\n');
+      assert.equal(await waitForWorker('installed'), 'installed');
+      await page.getByText('A new version is ready.', { exact: false }).waitFor();
+      assert.ok(await page.evaluate(key => caches.has(key), oldCache));
+      const replacement = await context.newPage();
+      await replacement.goto(new URL('../release-check.html', base).href);
+      await page.close();
+      page = replacement;
+      page.setDefaultTimeout(7000);
+      page.on('pageerror', error => errors.push(error.message));
+      await page.waitForFunction(async key => !(await caches.has(key)), oldCache);
+      await page.goto(base);
+      await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    }
+    await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
     if (server) {
       server.disconnect();
       await assert.rejects(fetch(base));
@@ -189,7 +293,7 @@ async function run() {
     await page.reload();
     await openTab('Activity');
     await page.getByRole('button', { name: 'Add transaction' }).click();
-    await modal.getByLabel('Amount (€)').fill('1.77');
+    await page.getByRole('dialog').getByLabel('Amount (€)').fill('1.77');
     await save();
     assert.equal((await state()).balances.revolut, 3823);
     await page.reload();
