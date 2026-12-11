@@ -1,14 +1,16 @@
 import { ACCOUNTS, keys, net, historySeries, today, shiftDay, shiftMonth, monthEnd,
-  monthly, transactionDay, goalProgress, reserved, upcomingBills, nextUnpaidBill, sum, investmentFlows, project, allowance } from './finance.js';
+  monthly, transactionDay, goalProgress, reserved, billOutlook, nextUnpaidBill, sum, investmentFlows,
+  project, allowance, scenarioRates } from './finance.js';
 import { $, escape as e, amount as money, signed, displayDate, displayMonth, labelAccount, button, card,
   page, row, empty, progress, field, select, accountOptions, grid, euroField, stat, chart } from './ui.js';
 
 const icon = value => `<span class="account-icon" aria-hidden="true">${value}</span>`;
 const month = () => today().slice(0, 7);
 const add = () => button('+ Add transaction', 'transaction', 'primary');
-const plots = state => state.privacy ? '<p class="hint spaced">Chart hidden in privacy mode.</p>' : `<canvas class="chart" id="chart" aria-hidden="true"></canvas>
-  <input class="chart-slider" id="chart-slider" type="range" min="0" aria-label="Select chart point">
-  <div class="hero-foot" id="chart-point" aria-live="polite"></div>`;
+const plots = (state, controls = '') => state.privacy ? '<p class="hint spaced">Chart hidden in privacy mode.</p>' :
+  `<div class="plot"><canvas class="chart" id="chart" aria-hidden="true"></canvas>
+    <input class="chart-slider" id="chart-slider" type="range" min="0" aria-label="Select chart point">
+    <div class="plot-footer"><div class="chart-point" id="chart-point" aria-live="polite"></div>${controls}</div></div>`;
 const graph = (points, state, report) => state.privacy ? undefined :
   chart($('chart'), $('chart-slider'), points, points.length - 1, point => {
     $('chart-point').innerHTML = report(point);
@@ -16,6 +18,7 @@ const graph = (points, state, report) => state.privacy ? undefined :
   });
 
 export function transactions(state, entries, editing = true) {
+  const marks = { pay: '↓', income: '↓', expense: '↑', transfer: '⇄', adjustment: '±' };
   return entries.map(t => {
     const title = t.portfolioResult ? (t.type === 'income' ? 'Portfolio income' : 'Portfolio expense') : ({ pay: 'Pay cheque', expense: e(t.category), income: 'Income', transfer: 'Transfer', adjustment: 'Balance adjustment' })[t.type];
     const account = t.type === 'pay' ? 'Payday allocation' : e(labelAccount(t.account)) +
@@ -24,7 +27,9 @@ export function transactions(state, entries, editing = true) {
     const amount = t.type === 'transfer' ? money(state, recorded) : signed(state, t.type === 'expense' ? -recorded : recorded);
     const edit = editing ? button('Edit', 'transaction', 'text-button', t.id,
       'Edit ' + (t.type === 'expense' ? t.category : title.toLowerCase()) + ' on ' + displayDate(t.date)) : '';
-    return row(title, `<b>${amount}</b> ${edit}`, `${displayDate(t.date)} · ${account}${t.note ? ' · ' + e(t.note) : ''}`);
+    return `<div class="row list-row transaction" data-type="${t.type}">${icon(marks[t.type])}
+      <div class="grow"><b>${title}</b><small>${displayDate(t.date)} · ${account}${t.note ? ' · ' + e(t.note) : ''}</small></div>
+      <div class="transaction-value"><b class="amount">${amount}</b>${edit}</div></div>`;
   }).join('') || empty('No transactions to show.');
 }
 const transactionOrder = new WeakMap();
@@ -44,25 +49,32 @@ export function overview(state, view) {
   const first = oldestRecordedDay && oldestRecordedDay > '1900-01-01' ? shiftDay(oldestRecordedDay, -1) :
     oldestRecordedDay || state.historyStart;
   const start = view.range === 'All' ? [first, state.historyStart].sort()[0] : shiftMonth(end, periods[view.range]);
-  const points = historySeries(state, start, end);
-  const change = points.at(-1).amount - points[0].amount;
+  const points = state.privacy ? [] : historySeries(state, start, end);
+  const change = state.privacy ? 0 : points.at(-1).amount - points[0].amount;
   const t = monthly(state, month(), end), last = monthly(state, previousThrough.slice(0, 7), previousThrough);
   const stats = [['Income', 'income'], ['Spending', 'spending'], ['Cash savings', 'savings'], ['Invested', 'invested']];
   const accounts = keys.map(k => `<div class="account list-row" data-account="${k}">${icon(ACCOUNTS[k][2])}
     <div class="grow"><b>${ACCOUNTS[k][0]}</b><small>${ACCOUNTS[k][1]}</small></div>
     <b class="amount">${money(state, state.balances[k])}</b></div>`).join('');
-  const hero = `<section class="hero"><div class="hero-top"><div><div class="eyebrow">Total net worth</div>
-    <div class="hero-value">${money(state, net(state.balances))}</div><p class="hint">${signed(state, change)} over this range</p></div></div>
-    ${plots(state)}<div class="chart-controls" aria-label="Chart range">${Object.keys(periods).map(p =>
-      `<button type="button" data-action="range" data-id="${p}" aria-pressed="${p === view.range}">${p}</button>`).join('')}</div>
-    <p class="hint spaced">Estimated history from recorded activity and balance adjustments.</p></section>`;
+  const ranges = `<div class="chart-controls" role="group" aria-label="Chart range">${Object.keys(periods).map(p =>
+    `<button type="button" data-action="range" data-id="${p}" aria-pressed="${p === view.range}">${p}</button>`).join('')}</div>`;
+  const hero = `<section class="hero wealth-hero" aria-labelledby="net-worth-title"><h2 id="net-worth-title" class="eyebrow">Total net worth</h2>
+    <div class="hero-value">${money(state, net(state.balances))}</div>
+    ${state.privacy ? '' : `<p class="hero-change"><b>${signed(state, change)}</b><span> over this range</span></p>`}
+    ${plots(state, ranges)}
+    ${state.privacy ? '' : '<p class="hint chart-note">Estimated from recorded activity and balance adjustments.</p>'}</section>`;
+  const summary = card('This month', `<p class="hint month-context">Compared with the same point last month</p>
+    <div class="stat-grid month-stats">${stats.map(([label, key]) => stat(label, money(state, t[key]), signed(state, t[key] - last[key]))).join('')}</div>`);
+  const goals = state.goals.slice(0, 3).map(goal => {
+    const saved = goalProgress(goal, end).saved;
+    return `<div class="goal-summary">${row(e(goal.name), money(state, saved), `of ${money(state, goal.target)}`)}
+      ${state.privacy ? '' : progress(100 * saved / goal.target, 'Goal progress')}</div>`;
+  }).join('');
   $('main').innerHTML = page('Overview', displayMonth(month()), add(),
     `<div class="dashboard overview-grid">${hero}
-    <div class="stack overview-side">${card('Your accounts', accounts + row('Outstanding debt', money(state, state.balances.debt)), button('Edit balances', 'balances', 'text-button'))}
-    ${card('This month', `<div class="stat-grid">${stats.map(([label, key]) => stat(label, money(state, t[key]),
-      'vs same point last month ' + signed(state, t[key] - last[key]))).join('')}</div>`)}
-    ${card('Savings goals', state.goals.slice(0, 3).map(g => row(e(g.name), money(state, goalProgress(g).saved))).join('')
-      || empty('Set aside money for something you’re working towards.'), button('View goals', 'goals', 'text-button'))}</div>
+    <div class="overview-accounts">${card('Your accounts', accounts + row('Outstanding debt', money(state, state.balances.debt)), button('Edit balances', 'balances', 'text-button'))}</div>
+    <div class="overview-month">${summary}</div>
+    <div class="overview-goals">${card('Savings goals', goals || empty('No goals yet.'), button('View goals', 'goals', 'text-button'))}</div>
     <div class="overview-recent">${card('Recent activity', transactions(state, recent.slice(0, 4), false), button('View all', 'activity', 'text-button'))}</div></div>`);
   return graph(points, state, p => `<span>${displayDate(p.date)}</span><b>${money(state, p.amount)}</b>`);
 }
@@ -132,7 +144,9 @@ export function spending(state, view) {
   const current = monthly(state, selected, isCurrent ? date : monthEnd(first));
   const last = monthly(state, previous, previousThrough);
   const actual = [...current.categories].sort((a, b) => b[1] - a[1]);
-  const bills = upcomingBills(state.recurring, date, shiftDay(date, 29));
+  const { overdue, upcoming: upcomingExpenses } = billOutlook(state.recurring, date);
+  const overdueByBill = new Map();
+  for (const bill of overdue) overdueByBill.set(bill.id, (overdueByBill.get(bill.id) || 0) + 1);
   const trendMonths = Array.from({ length: 6 }, (_, i) => shiftMonth(first, i - 5).slice(0, 7))
     .filter(m => m >= '1900-01');
   const trend = trendMonths.map(m => monthly(state, m).spending);
@@ -153,9 +167,9 @@ export function spending(state, view) {
     <div class="stat-grid spaced">${stat('Spent', money(state, current.spending))}${stat(isCurrent ? 'Change vs same point last month' : 'Change vs previous month', signed(state, current.spending - last.spending))}</div>
     ${actual.map(([category, value]) => `<div class="details">${row(e(category), button('Details', 'category-detail', 'text-button', category), money(state, value) + (state.privacy ? '' : ' · ' + Math.round(current.spending ? 100 * value / current.spending : 0) + '%'))}
     ${state.privacy ? '' : progress(current.spending ? 100 * value / current.spending : 0, 'Share of spending')}</div>`).join('') || empty('No spending recorded this month.')}`)}
-    ${card('Six-month trend', trendMonths.map((m, i) => `<div class="details">${row(displayMonth(m),
-      button('View', 'spend-month', 'text-button', m), money(state, trend[i]))}
-      ${state.privacy ? '' : progress(100 * trend[i] / peak, 'Relative monthly spending')}</div>`).join(''))}</div>
+    ${card('Six-month trend', `<div class="trend-list">${trendMonths.map((m, i) => `<button type="button" class="trend-month" data-action="spend-month" data-id="${m}" aria-pressed="${m === selected}">
+      <span>${displayMonth(m)}</span><b class="amount">${money(state, trend[i])}</b>
+      ${state.privacy ? '' : progress(100 * trend[i] / peak, 'Relative monthly spending')}</button>`).join('')}</div>`)}</div>
     <div class="stack">${card('Spending allowance', allowances)}
     ${card('Category budgets', state.budgets.map(b => {
       const spent = current.categories.get(b.category) || 0;
@@ -165,13 +179,21 @@ export function spending(state, view) {
     }).join('') || empty('No category budgets yet.'), button('Add', 'budget', 'text-button'))}
     ${card('Recurring expenses', state.recurring.map(b => {
       const due = nextUnpaidBill(b, date);
+      const late = overdueByBill.get(b.id);
       return row(e(b.name), button('Payments', 'bill-payments', 'text-button', b.id) + button('Edit', 'bill', 'text-button', b.id),
-        `${money(state, b.amount)} · ${b.frequency} · ${due ? 'Next unpaid ' + displayDate(due) : 'No later due date'}`);
-    }).join('') + `<p class="hint spaced">Due in the next 30 days · ${money(state, sum(bills.map(b => b.amount)))}</p>`, button('Add', 'bill', 'text-button'))}</div></div>`);
+        `${money(state, b.amount)} · ${b.frequency} · ${due ? 'Next unpaid ' + displayDate(due) : 'No later due date'}` +
+        (late ? ` · ${late} overdue` : ''));
+    }).join('') + `<div class="bill-totals spaced">${row('Due in the next 30 days', money(state, sum(upcomingExpenses.map(b => b.amount))))}
+      ${overdue.length ? row('Overdue in the past 30 days', money(state, sum(overdue.map(b => b.amount)))) : ''}</div>`, button('Add', 'bill', 'text-button'))}</div></div>`);
 }
 
 export function payday(state, view) {
   const values = view.payday;
+  if (state.privacy) {
+    $('main').innerHTML = page('Payday', 'Plan an allocation for any amount of income.', '',
+      card('Allocation', empty('Turn off privacy mode to view or edit payday amounts.')));
+    return;
+  }
   $('main').innerHTML = page('Payday', 'Plan an allocation for any amount of income.', '',
     `<div class="dashboard"><div class="stack">${card('Allocation', `<form id="payday-form" class="stack"><div class="grid">
       ${field('Pay received (€)', 'amount', values.amount, 'inputmode="decimal" maxlength="15" required placeholder="0.00"')}
@@ -185,13 +207,12 @@ export function payday(state, view) {
     <div class="stack">${card('Allocation presets', state.presets.map(preset => row(e(preset.name),
       button('Use', 'apply-preset', 'text-button', preset.id) + button('Edit', 'preset', 'text-button', preset.id),
       keys.map(k => preset.weights[k] + '%').join(' / '))).join('') || empty('Save a set of percentages to reuse it on another payday.'), button('Save preset', 'preset', 'text-button'))}
-    ${card('How suggestions work', '<p class="hint">Money HQ uses today’s balances, upcoming bills, shortfalls in existing reservations and monthly funding needs for dated goals. It prioritises the vault, then Bank of Ireland goal funding, then your default Trading 212 percentage and leaves any remainder for everyday spending. You can edit every percentage before recording.</p><p id="suggestion-detail" class="hint spaced"></p>')}</div></div>`);
+    ${card('How suggestions work', '<p class="hint">Money HQ checks bills due in the next 30 days, unpaid bills from the past 30 days, and this month’s funding needs for dated goals. It applies available cash after existing goal reservations. The remaining pay goes to the vault first, then Bank of Ireland goals, then your default Trading 212 share and everyday spending. Edit any percentage before recording.</p><p id="suggestion-detail" class="hint spaced" aria-live="polite"></p>')}</div></div>`);
 }
 
-export const scenarioRates = { conservative: 2, moderate: 5, optimistic: 8, custom: 5 };
 export function planning(state, view) {
   const inv = view.planning === 'investments';
-  const values = inv ? view.investment : view.forecast;
+  const values = state.plans[view.planning];
   const draft = view.projectionDrafts[view.planning] || {};
   const eurosInput = (label, name) => draft[name] === undefined ? euroField(label, name, values[name]) :
     field(label, name, draft[name], 'inputmode="decimal" maxlength="15" required');
@@ -205,17 +226,17 @@ export function planning(state, view) {
     <p class="hint spaced">${gain === null ? 'Set the opening net contributions to calculate gain or loss.' : 'Gain or loss uses the opening basis and recorded cash flows.'}</p>`,
     button('Set opening basis', 'basis', 'text-button'));
   $('main').innerHTML = page('Plan', 'Explore your investments and future net worth.', '',
-    `<div class="actions plan-actions">
-    ${button('Investments', 'investments', inv ? 'primary' : 'secondary')}
-    ${button('Forecast', 'forecast', inv ? 'secondary' : 'primary')}</div>
+    `<div class="plan-actions" role="group" aria-label="Planning tools">${[['investments', 'Investments'], ['forecast', 'Forecast']].map(([key, label]) =>
+      `<button type="button" data-action="plan-mode" data-id="${key}" aria-pressed="${view.planning === key}">${label}</button>`).join('')}</div>
     <div class="dashboard"><div class="stack"><section class="hero"><div class="eyebrow">${planHeader} · Hypothetical</div>
     <div class="hero-value" id="projection-value"></div><p id="projection-summary" class="hint"></p>
     <p id="projection-cash" class="hint spaced" hidden></p>${plots(state)}</section>
     ${inv ? investments : card('Starting position', row('Cash less debt', money(state, net(state.balances) - portfolio)) +
       row('Portfolio value', money(state, portfolio)))}</div>
-    <div class="stack">${card('Assumptions', `<form id="projection-form" class="stack" data-mode="${view.planning}">
+    <div class="stack">${card('Assumptions', state.privacy ? empty('Turn off privacy mode to view or edit projection amounts.') : `<form id="projection-form" class="stack" data-mode="${view.planning}">
     ${select('Time horizon', 'years', [['1', '1 year'], ['5', '5 years'], ['10', '10 years']], draft.years ?? String(values.years))}
-    ${inv ? '' : select('Scenario', 'scenario', Object.keys(scenarioRates).map(s => [s, s[0].toUpperCase() + s.slice(1)]), draft.scenario ?? values.scenario)}
+    ${inv ? '' : select('Scenario', 'scenario', [...Object.entries(scenarioRates).map(([key, rate]) =>
+      [key, `${key[0].toUpperCase() + key.slice(1)} (${rate}%)`]), ['custom', 'Custom']], draft.scenario ?? values.scenario)}
     ${grid((inv ? '' : eurosInput('Monthly income (€)', 'income') + eurosInput('Monthly spending (€)', 'spending')
       + eurosInput('Additional cash saved (€)', 'extra')) +
       eurosInput('Monthly investment (€)', 'contribution') +

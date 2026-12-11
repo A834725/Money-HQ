@@ -1,20 +1,16 @@
 import { KEY, keys, balanceKeys, cents, euros, today, shiftDay, validDate, split, suggestion, sum,
-  editTransaction, reserved, billOccurrences, nextBill, uid } from './finance.js';
+  editTransaction, reserved, billOccurrences, nextBill, uid, scenarioRates } from './finance.js';
 import { open, validate, withStorageLock } from './storage.js';
 import { $, escape as e, spreadsheetText, amount as money, displayDate, labelAccount, button, row, empty,
   field, select, accountOptions, grid, euroField, signedEuroField, dateField } from './ui.js';
-import { overview, activity, filterActivity, goals, spending, payday, planning, scenarioRates, transactions, ordered } from './views.js';
+import { overview, activity, filterActivity, goals, spending, payday, planning, transactions, ordered } from './views.js';
 
 const store = await withStorageLock(() => open());
 let state = store.state;
-const planDefaults = {
-  investment: { years: 5, contribution: 0, rate: 5 },
-  forecast: { years: 5, scenario: 'moderate', income: 0, spending: 0, extra: 0, contribution: 0, rate: 5 },
-};
 const view = {
   tab: 'overview', range: '1M', filters: { search: '', account: '', from: '', to: '' }, spendMonth: '', activityLimit: 50,
   payday: { amount: '', date: today(), weights: { ...state.allocation }, explanation: '' },
-  planning: 'investments', ...structuredClone(planDefaults), projectionDrafts: {},
+  planning: 'investments', projectionDrafts: {},
 };
 const tabs = [
   ['overview', 'Overview'], ['activity', 'Activity'], ['spending', 'Spending'],
@@ -46,12 +42,12 @@ function notify(text) {
 function applyTheme() {
   const appearance = state.appearance === 'auto' ? (theme.matches ? 'dark' : 'light') : state.appearance;
   document.documentElement.dataset.theme = appearance;
-  document.querySelector('meta[name=theme-color]').content = appearance === 'dark' ? '#111915' : '#f5f6f2';
+  document.querySelector('meta[name=theme-color]').content = appearance === 'dark' ? '#10151e' : '#f4f6fa';
 }
 theme.addEventListener('change', applyTheme);
-function render() {
+function render({ preserveProjection = true } = {}) {
   const projection = $('projection-form');
-  if (projection) view.projectionDrafts[projection.dataset.mode] = Object.fromEntries(new FormData(projection));
+  if (projection && preserveProjection) view.projectionDrafts[projection.dataset.mode] = Object.fromEntries(new FormData(projection));
   refresh();
   applyTheme();
   $('privacy').setAttribute('aria-pressed', state.privacy);
@@ -61,7 +57,7 @@ function render() {
     `<button type="button" data-action="navigate" data-id="${key}"${view.tab === key ? ' aria-current="page"' : ''}>
     <span class="nav-icon nav-${key}" aria-hidden="true"></span>${label}</button>`).join('');
   refresh = views[view.tab](state, view) || (() => {});
-  if (view.tab === 'payday') updatePayday();
+  if (view.tab === 'payday' && !state.privacy) updatePayday();
 }
 function navigate(tab) {
   view.tab = tab;
@@ -92,10 +88,10 @@ function displayForm(title, content, save, { label = 'Save', remove } = {}) {
   }
   else $('close').focus({ preventScroll: true });
 }
-function finishForm() {
+function finishForm(options) {
   const opener = dialogOpener;
   dialog.close();
-  render();
+  render(options);
   if (opener?.isConnected) opener.focus({ preventScroll: true });
   else if (opener?.dataset.action) {
     const replacement = [...$('main').querySelectorAll('[data-action]')].find(el =>
@@ -315,17 +311,19 @@ function editBill(id) {
     }, 'Recurring expense saved.'),
     { remove: old ? () => commit(next => { next.recurring = next.recurring.filter(b => b.id !== id); }, 'Recurring expense deleted.') : undefined });
 }
-function billPayments(id) {
+function billPayments(id, focusDue) {
   const bill = state.recurring.find(item => item.id === id);
   if (!bill) return;
   const date = today();
   const paid = new Set(bill.paid);
   const recent = [...paid].sort().slice(-6);
   const dates = [...new Set([...recent, ...billOccurrences(bill, shiftDay(date, -30), shiftDay(date, 29))])].sort();
-  displayForm(bill.name + ' payments', `<p class="hint">Mark scheduled occurrences as paid to exclude them from upcoming totals and payday suggestions. Record the actual expense separately in Activity.</p>
+  displayForm(bill.name + ' payments', `<p class="hint">Mark scheduled occurrences as paid to remove them from spending and payday plans. Record the actual expense separately in Activity.</p>
     <div class="spaced">${dates.map(due =>
       row(displayDate(due), button(paid.has(due) ? 'Undo paid' : 'Mark paid', 'toggle-bill-paid', 'text-button',
-        JSON.stringify([id, due])), paid.has(due) ? 'Paid' : 'Unpaid')).join('') || empty('No occurrences within 30 days.')}</div>`);
+        JSON.stringify([id, due])), paid.has(due) ? 'Paid' : due < date ? 'Overdue' : 'Unpaid')).join('') || empty('No occurrences within 30 days.')}</div>`);
+  if (focusDue) [...dialog.querySelectorAll('[data-action="toggle-bill-paid"]')]
+    .find(button => button.dataset.id === JSON.stringify([id, focusDue]))?.focus();
 }
 function toggleBillPaid(value) {
   const [id, due] = JSON.parse(value);
@@ -343,7 +341,7 @@ function toggleBillPaid(value) {
     }
   });
   render();
-  billPayments(id);
+  billPayments(id, due);
   notify(paid ? 'Occurrence marked paid.' : 'Occurrence marked unpaid.');
 }
 function weightsFrom(data) {
@@ -377,11 +375,14 @@ function updatePayday() {
 function applySuggestion() {
   const result = suggestion(state, positive(view.payday.amount));
   view.payday.weights = result.weights;
-  view.payday.explanation = state.privacy ? 'Suggested percentages applied using today’s balances.' :
-    `From today: ${money(state, result.billsGap)} in bills over 30 days after available vault cash. Monthly goal need: ${money(state, result.goals)}.` +
+  view.payday.explanation = `Set aside ${money(state, result.billsGap)} in the vault for bills after available cash. ` +
+    (result.overdueTotal ? `The bill total includes ${money(state, result.overdueTotal)} overdue in the past 30 days. ` : '') +
+    `Dated goals need ${money(state, result.goals)} per month. After available cash, they need ${money(state, result.goalGap)} from this pay.` +
     (result.reserveGap ? ` Existing reservations need ${money(state, result.reserveGap)} to be fully backed.` : '') +
+    (result.overdraft ? ` Another ${money(state, result.overdraft)} covers negative balances before those bills or goals can be funded.` : '') +
     (result.shortfall ? ` The rounded split leaves ${money(state, result.shortfall)} of those needs unfunded.` : '');
   render();
+  $('payday-form').querySelector('[data-action="suggest"]').focus({ preventScroll: true });
 }
 function editBasis() {
   displayForm('Opening investment basis',
@@ -402,7 +403,7 @@ function backupOptions() {
 function settings() {
   displayForm('Settings', `<div class="stack">
     ${select('Appearance', 'appearance', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], state.appearance)}
-    <div><h3>Categories</h3><div class="actions spaced">${button('Add category', 'category')}</div></div>
+    <div><h3>Categories</h3><div class="actions spaced">${button('Manage categories', 'categories')}</div></div>
     <div><h3>Data and backup</h3><p class="hint spaced">Your records are stored in this browser on this device. Save a JSON backup before changing phones or clearing browser data.</p>
     <div class="actions spaced">${button('Export backup', 'backup')}${button('Export CSV', 'csv')}${button('Restore backup', 'import')}</div>
     ${backupOptions()}
@@ -410,12 +411,29 @@ function settings() {
     <div class="actions">${button('Edit balances', 'balances')}${button('Erase all data', 'reset', 'danger')}</div></div>`,
     data => commit(next => { next.appearance = data.get('appearance'); }, 'Appearance saved.'));
 }
-function addCategory() {
-  displayForm('New category', nameInput('Category name'), data => commit(next => {
+function categories() {
+  displayForm('Expense categories', button('Add category', 'category', 'primary') +
+    `<div class="spaced">${state.categories.map(name => row(e(name),
+      button('Edit', 'category', 'text-button', name, 'Edit ' + name))).join('')}</div>`);
+}
+function editCategory(category) {
+  const existing = state.categories.includes(category);
+  const inUse = existing && (state.transactions.some(t => t.category === category) || state.budgets.some(b => b.category === category));
+  const canRemove = existing && !inUse && state.categories.length > 1;
+  const detail = inUse ? 'Renaming this category also updates its transactions and budget.' : '';
+  displayForm(existing ? 'Edit category' : 'New category', nameInput('Category name', category) +
+    (detail ? `<p class="hint spaced">${detail}</p>` : ''), data => commit(next => {
     const name = text(data, 'name');
-    if (next.categories.some(c => c.toLocaleLowerCase('en-IE') === name.toLocaleLowerCase('en-IE'))) throw Error('A category with this name already exists.');
-    next.categories.push(name);
-  }, 'Category added.'));
+    if (next.categories.some(c => c !== category && c.toLocaleLowerCase('en-IE') === name.toLocaleLowerCase('en-IE'))) {
+      throw Error('A category with this name already exists.');
+    }
+    if (existing) {
+      next.categories = next.categories.map(c => c === category ? name : c);
+      for (const item of [...next.transactions, ...next.budgets]) if (item.category === category) item.category = name;
+    } else next.categories.push(name);
+  }, existing ? 'Category updated.' : 'Category added.'), { remove: canRemove ? () => commit(next => {
+    next.categories = next.categories.filter(c => c !== category);
+  }, 'Category deleted.') : undefined });
 }
 function download(body, type, filename) {
   const url = URL.createObjectURL(new Blob([body], { type }));
@@ -429,9 +447,9 @@ function download(body, type, filename) {
 }
 function csv() {
   const quote = value => '"' + String(value ?? '').replace(/"/g, '""') + '"';
-  const rows = [['Date', 'Type', 'Amount EUR', 'Account', 'To account', 'Category', 'Note', ...keys.map(k => labelAccount(k) + ' split EUR')],
-    ...ordered(state).map(t => [t.date, t.type, euros(t.amount), t.account && labelAccount(t.account), t.to && labelAccount(t.to),
-      spreadsheetText(t.category || ''), spreadsheetText(t.note), ...keys.map(k => t.parts ? euros(t.parts[k]) : '')])];
+  const rows = [['Date', 'Type', 'Amount EUR', 'Account', 'To account', 'Category', 'Note', ...keys.map(k => labelAccount(k) + ' split EUR'), 'Portfolio income or fee'],
+    ...ordered(state).map(t => [t.date, t.type, euros(t.parts ? sum(Object.values(t.parts)) : t.amount), t.account && labelAccount(t.account), t.to && labelAccount(t.to),
+      spreadsheetText(t.category || ''), spreadsheetText(t.note), ...keys.map(k => t.parts ? euros(t.parts[k]) : ''), t.portfolioResult ? 'Yes' : ''])];
   download('\uFEFF' + rows.map(r => r.map(quote).join(',')).join('\r\n'), 'text/csv;charset=utf-8', 'money-hq-transactions.csv');
 }
 async function restore(file, version) {
@@ -450,8 +468,9 @@ async function restore(file, version) {
       view.payday = { amount: '', date: today(), weights: { ...state.allocation }, explanation: '' };
       view.filters = { search: '', account: '', from: '', to: '' };
       view.activityLimit = 50;
+      view.projectionDrafts = {};
       notify('Backup restored.');
-      finishForm();
+      finishForm({ preserveProjection: false });
     }, message => formError('Backup could not be restored. ' + message));
   } catch (issue) { formError('Backup could not be restored. ' + issue.message); }
 }
@@ -466,7 +485,7 @@ const actions = {
     input.value = input.value.startsWith('-') ? input.value.slice(1) : '-' + input.value;
     input.focus();
   },
-  budget: editBudget, bill: editBill, 'bill-payments': billPayments, 'toggle-bill-paid': toggleBillPaid, category: addCategory,
+  budget: editBudget, bill: editBill, 'bill-payments': billPayments, 'toggle-bill-paid': toggleBillPaid, categories, category: editCategory,
   'category-detail': id => displayForm(id, transactions(state, ordered(state).filter(t =>
     t.type === 'expense' && t.category === id && t.date.startsWith(view.spendMonth || today().slice(0, 7))))),
   'spend-month': id => {
@@ -493,8 +512,11 @@ const actions = {
     render();
   },
   suggest: applySuggestion,
-  investments: () => { view.planning = 'investments'; render(); },
-  forecast: () => { view.planning = 'forecast'; render(); },
+  'plan-mode': id => {
+    view.planning = id;
+    render();
+    document.querySelector('[data-action="plan-mode"][aria-pressed="true"]')?.focus({ preventScroll: true });
+  },
   basis: editBasis,
   'clear-basis': () => { commit(next => { next.investmentBasis = null; }, 'Opening basis cleared.'); finishForm(); },
   backup: () => {
@@ -511,7 +533,7 @@ const actions = {
     view.payday = { amount: '', date: today(), weights: { ...state.allocation }, explanation: '' };
     dialog.close();
     navigate('overview');
-    Object.assign(view, structuredClone(planDefaults), { projectionDrafts: {}, filters: { search: '', account: '', from: '', to: '' }, spendMonth: '' });
+    Object.assign(view, { projectionDrafts: {}, filters: { search: '', account: '', from: '', to: '' }, spendMonth: '' });
     notify('Money HQ data erased.');
   },
 };
@@ -548,6 +570,9 @@ document.addEventListener('input', event => {
     $('payday-error').textContent = '';
     updatePayday();
   }
+  if (target.form?.id === 'projection-form' && target.name === 'rate' && target.form.elements.scenario) {
+    target.form.elements.scenario.value = 'custom';
+  }
 });
 document.addEventListener('change', event => {
   const { target } = event;
@@ -563,9 +588,6 @@ document.addEventListener('change', event => {
   }
   if (target.form?.id === 'projection-form' && target.name === 'scenario' && target.value !== 'custom') {
     target.form.elements.rate.value = scenarioRates[target.value];
-  }
-  if (target.form?.id === 'projection-form' && target.name === 'rate' && target.form.elements.scenario) {
-    target.form.elements.scenario.value = 'custom';
   }
 });
 $('main').addEventListener('submit', event => {
@@ -583,13 +605,16 @@ $('main').addEventListener('submit', event => {
     }, paydayError);
   }
   if (event.target.id === 'projection-form') {
-    try {
+    const mode = event.target.dataset.mode;
+    mutate(() => {
       const values = { years: Number(data.get('years')), contribution: positive(data.get('contribution'), true), rate: Number(data.get('rate')) };
-      if (view.planning === 'investments') view.investment = values;
-      else view.forecast = { ...values, scenario: data.get('scenario'), income: positive(data.get('income'), true),
-        spending: positive(data.get('spending'), true), extra: positive(data.get('extra'), true) };
-      render();
-    } catch (issue) { $('projection-error').textContent = issue.message; }
+      if (mode === 'forecast') Object.assign(values, { scenario: data.get('scenario'), income: positive(data.get('income'), true),
+        spending: positive(data.get('spending'), true), extra: positive(data.get('extra'), true) });
+      commit(next => { next.plans[mode] = values; }, 'Projection assumptions saved.');
+      delete view.projectionDrafts[mode];
+      render({ preserveProjection: false });
+      $('projection-form').querySelector('[type="submit"]').focus({ preventScroll: true });
+    }, message => { $('projection-error').textContent = message; });
   }
 });
 window.addEventListener('storage', event => {

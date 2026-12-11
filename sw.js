@@ -1,16 +1,16 @@
 // BEGIN GENERATED SHELL
-const REVISION = 'fdea230f0352c4b9';
+const REVISION = '0145a33cf24599d9';
 const FILES = {
-  './index.html': 'sha256-x8xCldBugc44NRxHVQntieiYnW51Rtb6p6eKW3o8fKk=',
-  './styles.css': 'sha256-9ZZOBnjbqDnkmdt7wPDWkBjdnf1fCYZpcTFCIabF2yw=',
-  './manifest.webmanifest': 'sha256-LKaeY1IWh14CHfrFCDr+aR05MMWWYWdleIZ9KeE4N9U=',
+  './index.html': 'sha256-Jdulrg7IAoh/PPAnhR+/CSf1Y2IyitmuHRVe/8Kashg=',
+  './styles.css': 'sha256-Ls+yrZPb6OpySEbciz8sN20EOxU8c7VnnNorwOxEmf4=',
+  './manifest.webmanifest': 'sha256-QnmwB8qdomOlNBZZ5px+M+shyNb366jgxI+cRA4zc2Y=',
   './icon-192.png': 'sha256-pF098QHx2tUnOsFPCznbzMjjvvfLfiE1gQBrxWntmq0=',
   './icon-512.png': 'sha256-RLUSGA4VVvXuR2XhEcXLpMDnyALQ1tdo7EYDs8MR/b4=',
-  './js/app.js': 'sha256-QhPfGE9wZIMUe8Qh7UrIfdd8CrSvH+rFtD5TXitiReI=',
-  './js/finance.js': 'sha256-BfY4lMtShD+OJIdUVNZxLEBDUl+MLaOCy39ZnOtDPng=',
-  './js/storage.js': 'sha256-6CgYmp/yzaoa9Wz58DQ9fEch2Bshv3n9KJX0uIl1TWM=',
-  './js/ui.js': 'sha256-mXAm1dtt7OlWOS+rTpDbzkZHM9na9QxTLsgBFxBJhmA=',
-  './js/views.js': 'sha256-IcpUXUah0MrOGqlGr3hrxbX6YexhYRCd53IiuIhedHE=',
+  './js/app.js': 'sha256-YzOibFjoktVrUQWyk7Py9sn0EPl3HGDS3hJpHhY78x4=',
+  './js/finance.js': 'sha256-sSQsv5mF2wTibPh4sNZR7ZNAnEogYEyN2xtLvMlIX/w=',
+  './js/storage.js': 'sha256-2Iuzlidgp454okWg2LMn18Ez3BLikFUtroZlnXDxl1M=',
+  './js/ui.js': 'sha256-Ut939Pz7nhz9DizfdwCRbtRd34Obwv4SfReFnWaEPZU=',
+  './js/views.js': 'sha256-OmdKXXmUxjWpsfohZ3og26lK58RDLVRNXD8NMfKLz7Q=',
 };
 // END GENERATED SHELL
 
