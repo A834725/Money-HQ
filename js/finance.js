@@ -8,6 +8,11 @@ export const ACCOUNTS = {
 export const keys = Object.keys(ACCOUNTS);
 export const balanceKeys = [...keys, 'debt'];
 export const defaultCategories = ['Food & coffee', 'Social', 'Transport', 'Shopping', 'Golf & hobbies', 'Subscriptions', 'Other'];
+export const scenarioRates = { conservative: 2, moderate: 5, optimistic: 8 };
+export const defaultPlans = () => ({
+  investments: { years: 5, contribution: 0, rate: 5 },
+  forecast: { years: 5, scenario: 'moderate', income: 0, spending: 0, extra: 0, contribution: 0, rate: 5 },
+});
 export const sum = values => values.reduce((total, value) => total + value, 0);
 export const balances = (value = 0) => Object.fromEntries(balanceKeys.map(key => [key, value]));
 export const format = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
@@ -207,22 +212,33 @@ export function upcomingBills(recurring, start, end) {
     return billOccurrences(bill, start, end).filter(date => !paid.has(date)).map(date => ({ ...bill, date }));
   });
 }
+export function billOutlook(recurring, date = today()) {
+  const bills = upcomingBills(recurring, shiftDay(date, -30), shiftDay(date, 29));
+  return {
+    overdue: bills.filter(bill => bill.date < date),
+    upcoming: bills.filter(bill => bill.date >= date),
+  };
+}
 export function suggestion(state, amount, date = today()) {
   if (!Number.isSafeInteger(amount) || amount <= 0 || amount > LIMIT) throw Error('Enter a positive pay amount.');
-  const bills = sum(upcomingBills(state.recurring, date, shiftDay(date, 29)).map(b => b.amount));
-  const billsGap = Math.max(0, bills - Math.max(0, state.balances.vault - reserved(state, 'vault', date)));
-  const reserveGap = account => {
+  const { overdue, upcoming } = billOutlook(state.recurring, date);
+  const overdueTotal = sum(overdue.map(bill => bill.amount));
+  const bills = overdueTotal + sum(upcoming.map(bill => bill.amount));
+  const needs = ['vault', 'boi'].map(account => {
     const earmarked = reserved(state, account, date);
-    return earmarked ? Math.max(0, earmarked - state.balances[account]) : 0;
-  };
-  const needs = ['vault', 'boi'].map(account => ({
-    account, reserve: reserveGap(account),
-    goal: sum(state.goals.filter(g => g.account === account).map(g => goalProgress(g, date).monthly || 0)),
-  }));
+    const balance = state.balances[account];
+    const available = Math.max(0, balance - earmarked);
+    const billsDue = account === 'vault' ? bills : 0;
+    const goal = sum(state.goals.filter(g => g.account === account).map(g => goalProgress(g, date).monthly || 0));
+    const reserve = Math.max(0, earmarked - Math.max(0, balance));
+    const overdraft = earmarked || billsDue || goal ? Math.max(0, -balance) : 0;
+    const billsGap = Math.max(0, billsDue - available);
+    const goalGap = Math.max(0, goal - Math.max(0, available - billsDue));
+    return { account, goal, reserve, overdraft, billsGap, goalGap, need: reserve + overdraft + billsGap + goalGap };
+  });
   let remaining = 10000;
   const weights = {};
-  for (const { account, reserve, goal } of needs) {
-    const need = reserve + goal + (account === 'vault' ? billsGap : 0);
+  for (const { account, need } of needs) {
     // Round up to the nearest basis point, capped by the remaining share of this pay.
     const capped = BigInt(Math.min(need, amount));
     const units = Math.min(remaining, Number((capped * 10000n + BigInt(amount) - 1n) / BigInt(amount)));
@@ -233,9 +249,10 @@ export function suggestion(state, amount, date = today()) {
   weights.t212 = investing / 100;
   weights.revolut = (remaining - investing) / 100;
   const parts = split(amount, weights);
-  const shortfall = sum(needs.map(({ account, reserve, goal }) =>
-    Math.max(0, reserve + goal + (account === 'vault' ? billsGap : 0) - parts[account])));
-  return { weights, billsGap, goals: sum(needs.map(n => n.goal)), reserveGap: sum(needs.map(n => n.reserve)), shortfall };
+  const shortfall = sum(needs.map(({ account, need }) => Math.max(0, need - parts[account])));
+  return { weights, billsGap: needs[0].billsGap, overdueTotal, goals: sum(needs.map(n => n.goal)),
+    goalGap: sum(needs.map(n => n.goalGap)), reserveGap: sum(needs.map(n => n.reserve)),
+    overdraft: sum(needs.map(n => n.overdraft)), shortfall };
 }
 export function reserved(state, account, date = today()) {
   let total = 0;

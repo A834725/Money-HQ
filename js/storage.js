@@ -1,6 +1,7 @@
-import { KEY, LIMIT, keys, balanceKeys, balances, defaultCategories, validDate, today, percentageUnits, sum } from './finance.js';
+import { KEY, LIMIT, keys, balanceKeys, balances, defaultCategories, defaultPlans, scenarioRates,
+  validDate, today, percentageUnits, sum } from './finance.js';
 
-export const VERSION = 3;
+export const VERSION = 4;
 export const ORIGINAL = KEY + '.before-v2';
 export const BEFORE_RESTORE = KEY + '.before-restore';
 
@@ -11,7 +12,7 @@ export function withStorageLock(task) {
 export const initial = () => ({
   version: VERSION, balances: balances(), allocation: { boi: 40, revolut: 30, vault: 20, t212: 10 },
   transactions: [], goals: [], budgets: [], recurring: [], presets: [], categories: [...defaultCategories],
-  appearance: 'auto', privacy: false, investmentBasis: null, historyStart: today(),
+  appearance: 'auto', privacy: false, investmentBasis: null, historyStart: today(), plans: defaultPlans(),
 });
 const fail = label => { throw Error('Invalid ' + label + ' in Money HQ data.'); };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -101,10 +102,30 @@ function migrate(old) {
   result.categories = [...new Set([...result.categories, ...result.transactions.filter(t => t.type === 'expense').map(t => t.category)])];
   return result;
 }
+function projection(value) {
+  if (!object(value)) fail('projection assumptions');
+  const { rate } = value;
+  if (!Number.isFinite(rate) || rate < -99 || rate > 100 || Math.abs(rate * 10 - Math.round(rate * 10)) > 1e-8) {
+    fail('annual return assumption');
+  }
+  return { years: oneOf(value.years, [1, 5, 10], 'projection horizon'),
+    contribution: integer(value.contribution, 'monthly investment', 0), rate };
+}
+function plans(value) {
+  if (!object(value)) fail('plans');
+  const forecast = projection(value.forecast);
+  const { scenario, income, spending, extra } = value.forecast;
+  if (scenario !== 'custom' && (!Object.hasOwn(scenarioRates, scenario) || forecast.rate !== scenarioRates[scenario])) {
+    fail('forecast scenario');
+  }
+  return { investments: projection(value.investments), forecast: { ...forecast, scenario,
+    income: integer(income, 'monthly income', 0), spending: integer(spending, 'monthly spending', 0),
+    extra: integer(extra, 'additional monthly savings', 0) } };
+}
 export function validate(data) {
   if (!object(data)) fail('backup');
   if (data.version === undefined || data.version === 1) return validate(migrate(data));
-  if (data.version !== 2 && data.version !== VERSION) fail('schema version');
+  if (![2, 3, VERSION].includes(data.version)) fail('schema version');
   let contributionCount = 0;
   let paymentCount = 0;
   const result = {
@@ -147,6 +168,7 @@ export function validate(data) {
     appearance: oneOf(data.appearance, ['auto', 'light', 'dark'], 'appearance'),
     privacy: oneOf(data.privacy, [true, false], 'privacy preference'),
     historyStart: past(data.historyStart),
+    plans: data.version === VERSION ? plans(data.plans) : defaultPlans(),
   };
   const categories = new Set(result.categories);
   for (const entry of result.transactions) if (entry.type === 'expense') categories.add(entry.category);

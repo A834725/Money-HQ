@@ -44,6 +44,10 @@ export const stat = (label, value, detail = '') =>
 
 export function chart(canvas, range, data, selected, report) {
   const relative = (p, i) => p.position ?? (data.length === 1 ? 0.5 : i / (data.length - 1));
+  const amounts = data.map(point => point.amount);
+  const min = Math.min(...amounts), max = Math.max(...amounts);
+  const accent = getComputedStyle(canvas).getPropertyValue('--chart').trim();
+  let reported;
   function draw(index) {
     const { width, height } = canvas.getBoundingClientRect();
     if (!width || !height) return;
@@ -51,17 +55,18 @@ export function chart(canvas, range, data, selected, report) {
       canvas.width = Math.round(width * devicePixelRatio);
       canvas.height = Math.round(height * devicePixelRatio);
     }
-    report(data[index]);
+    if (index !== reported) {
+      report(data[index]);
+      reported = index;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    ctx.strokeStyle = '#ffffff22';
+    ctx.strokeStyle = '#ffffff24';
     for (const y of [16, height / 2, height - 15]) {
       ctx.beginPath(); ctx.moveTo(6, y); ctx.lineTo(width - 6, y); ctx.stroke();
     }
-    const amounts = data.map(point => point.amount);
-    const min = Math.min(...amounts), max = Math.max(...amounts);
     const points = amounts.map((n, i) => [
       8 + relative(data[i], i) * (width - 16),
       max === min ? height / 2 : height - 19 - (n - min) / (max - min) * (height - 38),
@@ -74,25 +79,34 @@ export function chart(canvas, range, data, selected, report) {
       drawLine();
       ctx.lineTo(points.at(-1)[0], height); ctx.lineTo(points[0][0], height); ctx.closePath();
       const gradient = ctx.createLinearGradient(0, 0, 0, height);
-      gradient.addColorStop(0, '#a9e3b14d'); gradient.addColorStop(1, '#a9e3b100');
+      gradient.addColorStop(0, accent + '4d'); gradient.addColorStop(1, accent + '00');
       ctx.fillStyle = gradient; ctx.fill();
     }
-    drawLine(); ctx.strokeStyle = '#a9e3b1'; ctx.lineWidth = 2.5; ctx.stroke();
+    drawLine(); ctx.strokeStyle = accent; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
     const [x, y] = points[index];
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, height - 8);
-    ctx.strokeStyle = '#a9e3b15b'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = '#d7f6d8'; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x, 6); ctx.lineTo(x, height - 8);
+    ctx.strokeStyle = accent + '6b'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fillStyle = '#f6fffe'; ctx.fill();
   }
   range.max = data.length - 1;
   range.value = selected;
   range.disabled = data.length <= 1;
   range.addEventListener('input', () => draw(Number(range.value)));
-  canvas.addEventListener('click', event => {
-    const position = (event.offsetX - 8) / Math.max(1, canvas.clientWidth - 16);
+  function scrub(event) {
+    const { left, width } = canvas.getBoundingClientRect();
+    const position = (event.clientX - left - 8) / Math.max(1, width - 16);
     const nearest = data.reduce((best, point, i) =>
       Math.abs(relative(point, i) - position) < Math.abs(relative(data[best], best) - position) ? i : best, 0);
     range.value = nearest;
-    draw(Number(range.value));
+    draw(nearest);
+  }
+  canvas.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    canvas.setPointerCapture(event.pointerId);
+    scrub(event);
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (canvas.hasPointerCapture(event.pointerId)) scrub(event);
   });
   const observer = new ResizeObserver(() => draw(Number(range.value)));
   observer.observe(canvas);

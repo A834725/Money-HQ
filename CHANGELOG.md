@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.0
+
+- Redesigned the iPhone dashboard and bottom navigation, refreshed light and dark themes, and added touch scrubbing to net worth and projection charts.
+- Made the six-month spending trend selectable and surfaced recent overdue bill occurrences alongside upcoming bills.
+- Applied available savings cash to payday funding needs after reservations and bill coverage, with an explanation of the funding gaps.
+- Saved investment and forecast assumptions in data format 4 under `moneyHQ.v1`. Earlier backups remain restorable and balances carry over unchanged.
+- Added category renaming across transactions and budgets and removal of unused categories. CSV exports now show booked legacy pay totals and identify portfolio income and fees.
+- Hid the inline payday and projection amounts while privacy mode is active and updated the integrity-checked offline shell.
+
 ## 2.0.1
 
 - Reconciled migrated pay totals to booked cents, preserved fractional and saved payday defaults and reported shortfalls using the final rounded split.

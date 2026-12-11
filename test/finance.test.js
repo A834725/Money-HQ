@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { KEY, balances, cents, split, editTransaction, net, history, historySeries, monthly, goalProgress,
-  nextBill, upcomingBills, reserved, investmentFlows, project, suggestion, allowance, monthEnd, shiftDay } from '../js/finance.js';
+  nextBill, upcomingBills, reserved, investmentFlows, project, suggestion, allowance, monthEnd,
+  shiftDay, billOutlook, defaultPlans } from '../js/finance.js';
 import { BEFORE_RESTORE, ORIGINAL, VERSION, initial, open, validate, withStorageLock } from '../js/storage.js';
 
 import { spreadsheetText } from '../js/ui.js';
@@ -293,6 +294,11 @@ test('payday reports actual shortfalls including unfunded goal reservations and 
   assert.equal(suggestion(s, 10000, date).reserveGap, 500);
   s.balances.vault = 600;
   assert.equal(suggestion(s, 10000, date).reserveGap, 0);
+  s.balances.vault = -400;
+  const overdrawn = suggestion(s, 1000, date);
+  assert.equal(overdrawn.overdraft, 400);
+  assert.equal(overdrawn.shortfall, 1000);
+  assert.equal(suggestion(s, 10000, date).weights.vault, 20);
 });
 
 test('forecast preserves debt and transfers monthly contributions out of cash while investment compounds', () => {
@@ -362,10 +368,57 @@ test('recorded dividends and broker fees change the portfolio without changing i
 
 test('marking recurring occurrences paid changes the planning budget without changing cash or future recurrence', () => {
   const s = initial();
-  s.recurring = [{ name: 'Phone', due: '2024-01-31', frequency: 'monthly', amount: 1500, paid: [date] }];
+  s.recurring = [{ name: 'Phone', due: '2024-01-31', frequency: 'monthly', amount: 1500, paid: ['2024-01-31', date] }];
   assert.deepEqual(upcomingBills(s.recurring, date, '2024-04-01').map(b => b.date), ['2024-03-31']);
   assert.equal(suggestion(s, 10000, date).billsGap, 0);
   assert.equal(net(s.balances), 0);
-  s.recurring[0].paid = [];
+  s.recurring[0].paid = ['2024-01-31'];
   assert.equal(suggestion(s, 10000, date).billsGap, 1500);
+});
+
+test('payday uses available cash once across bills and goals and includes recent overdue payments', () => {
+  const s = initial();
+  s.balances.vault = 7500;
+  s.balances.boi = 2000;
+  s.goals = [
+    { account: 'vault', target: 6500, deadline: '2024-03-15', contributions: [{ amount: 3000, date }] },
+    { account: 'boi', target: 2500, deadline: '2024-03-15', contributions: [] },
+  ];
+  s.recurring = [
+    { name: 'Overdue', due: '2024-02-01', frequency: 'yearly', amount: 1500, paid: [] },
+    { name: 'Upcoming', due: '2024-03-02', frequency: 'yearly', amount: 2000, paid: [] },
+    { name: 'Outside window', due: '2024-01-29', frequency: 'yearly', amount: 9999, paid: [] },
+  ];
+  assert.deepEqual(billOutlook(s.recurring, date).overdue.map(b => b.name), ['Overdue']);
+  const result = suggestion(s, 10000, date);
+  assert.equal(result.overdueTotal, 1500);
+  assert.equal(result.billsGap, 0);
+  assert.equal(result.goals, 6000);
+  assert.equal(result.goalGap, 3000);
+  assert.deepEqual(split(10000, result.weights), { vault: 2500, boi: 500, t212: 1000, revolut: 6000 });
+  s.recurring[0].paid.push('2024-02-01');
+  assert.equal(suggestion(s, 10000, date).goalGap, 1500);
+});
+
+test('format 3 records migrate without rebooking and format 4 backups validate saved plans', () => {
+  const { plans: defaults, ...data } = initial();
+  const prior = { ...data, version: 3 };
+  editTransaction(prior, tx('x', 'income', 1700, 'boi'));
+  const disk = memory(JSON.stringify(prior));
+  const store = open(disk);
+  assert.equal(store.error, undefined);
+  assert.deepEqual(store.state, { ...prior, version: VERSION, plans: defaults });
+  assert.deepEqual(store.state.plans, defaultPlans());
+
+  const saved = structuredClone(store.state);
+  saved.plans.investments = { years: 10, contribution: 250, rate: -2.5 };
+  saved.plans.forecast = { years: 1, contribution: 535, rate: 8, income: 1000, spending: 600, extra: 0, scenario: 'optimistic' };
+  store.write(saved);
+  assert.deepEqual(open(disk).state, saved);
+
+  const malformed = structuredClone(saved);
+  malformed.plans.forecast.rate = 2;
+  assert.throws(() => store.write(malformed, true), /forecast scenario/);
+  assert.equal(disk.getItem(BEFORE_RESTORE), null);
+  assert.deepEqual(open(disk).state, saved);
 });

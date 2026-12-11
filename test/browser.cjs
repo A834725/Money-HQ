@@ -77,13 +77,16 @@ async function run() {
     };
     const chart = page.getByRole('slider');
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
-    assert.equal((await state()).version, 3);
+    assert.equal((await state()).version, 4);
     assert.equal((await state()).balances.revolut, 4000);
     assert.match(await page.locator('#main').innerText(), /€150.00/);
     await page.getByRole('button', { name: 'All', exact: true }).click();
     assert.match(await chart.getAttribute('aria-valuetext'), /€150.00/);
     await chart.fill('0');
     assert.match(await chart.getAttribute('aria-valuetext'), /€160.00/);
+    const canvas = page.locator('#chart');
+    await canvas.tap({ position: { x: (await canvas.boundingBox()).width - 8, y: 30 } });
+    assert.match(await chart.getAttribute('aria-valuetext'), /€150.00/);
     assert.equal(await page.locator('img[src=x]').count(), 0);
 
     await openTab('Activity');
@@ -132,13 +135,35 @@ async function run() {
     await modal.getByLabel('Expense name').fill('College travel');
     await modal.getByLabel('Repeats').selectOption('yearly');
     await modal.getByLabel('Amount (€)').fill('18');
+    const yesterday = await page.evaluate(async () => {
+      const { today, shiftDay } = await import('./js/finance.js');
+      return shiftDay(today(), -1);
+    });
+    await modal.getByLabel('First due date').fill(yesterday);
     await save();
     assert.match(await page.locator('#main').innerText(), /College travel/);
+    assert.match(await page.locator('#main').innerText(), /Overdue in the past 30 days/);
+    await page.getByRole('button', { name: 'Previous month' }).click();
+    assert.equal(await page.locator('.trend-month[aria-pressed=true]').count(), 1);
+    await page.getByRole('button', { name: 'This month', exact: true }).click();
+
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await modal.getByRole('button', { name: 'Manage categories' }).click();
+    await modal.getByRole('button', { name: 'Edit Food & coffee', exact: true }).click();
+    await modal.getByLabel('Category name').fill('Groceries');
+    await save();
+    assert.equal((await state()).budgets[0].category, 'Groceries');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await modal.getByRole('button', { name: 'Manage categories' }).click();
+    await modal.getByRole('button', { name: 'Edit <img src=x onerror=alert(1)>', exact: true }).click();
+    await modal.getByLabel('Category name').fill('Lunch');
+    await save();
+    assert.equal((await state()).transactions[0].category, 'Lunch');
 
     await openTab('Payday');
     await page.getByLabel('Pay received (€)').fill('100.01');
     await page.getByRole('button', { name: 'Suggest allocation' }).click();
-    assert.match(await page.locator('#suggestion-detail').innerText(), /€18.00/);
+    assert.match(await page.locator('#suggestion-detail').innerText(), /€18.00 overdue/);
     await openTab('Spending');
     await page.getByRole('button', { name: 'Payments', exact: true }).click();
     await modal.getByRole('button', { name: 'Mark paid', exact: true }).click();
@@ -147,7 +172,7 @@ async function run() {
     await modal.getByRole('button', { name: 'Close', exact: true }).click();
     await openTab('Payday');
     await page.getByRole('button', { name: 'Suggest allocation' }).click();
-    assert.match(await page.locator('#suggestion-detail').innerText(), /€0.00 in bills/);
+    assert.match(await page.locator('#suggestion-detail').innerText(), /€0.00 in the vault for bills/);
     await page.getByRole('button', { name: 'Save preset' }).click();
     await modal.getByLabel('Preset name').fill('Term time');
     await save();
@@ -173,11 +198,20 @@ async function run() {
     await page.getByRole('button', { name: 'Forecast', exact: true }).click();
     assert.equal(await page.getByLabel('Monthly investment (€)').inputValue(), '15');
     await page.getByRole('button', { name: 'Update projection' }).click();
+    await page.locator('#projection-summary').getByText(/10-year projection at 8%/).waitFor();
+    assert.equal((await state()).plans.forecast.contribution, 1500);
+    await page.reload();
+    await openTab('Plan');
+    await page.getByRole('button', { name: 'Forecast' }).click();
     assert.match(await page.locator('#projection-summary').innerText(), /10-year projection at 8%/);
+    assert.equal(await page.getByLabel('Monthly investment (€)').inputValue(), '15.00');
 
     await page.getByRole('button', { name: 'Privacy mode' }).click();
     await page.waitForFunction(() => document.getElementById('projection-value').textContent === '€••••');
     assert.equal(await page.getByRole('slider').count(), 0);
+    assert.equal(await page.getByLabel('Monthly income (€)').count(), 0);
+    await openTab('Payday');
+    assert.equal(await page.getByLabel('Pay received (€)').count(), 0);
     await page.getByRole('button', { name: 'Settings' }).click();
     await modal.getByLabel('Appearance').selectOption('dark');
     await save();
@@ -197,11 +231,17 @@ async function run() {
     assert.equal((await state()).goals.length, 0);
     const recovery = await page.evaluate(() => JSON.parse(localStorage.getItem('moneyHQ.v1.before-restore')));
     assert.equal(recovery.goals[0].name, 'Emergency reserve');
+    assert.equal(recovery.plans.forecast.contribution, 1500);
+    assert.equal((await state()).plans.forecast.contribution, 0);
     assert.equal(dialogMessages.length, 2);
     assert.equal(errors.length, 0, errors.join('\n'));
 
     for (const width of [320, 375, 390, 430, 768, 1280]) {
       await page.setViewportSize({ width, height: 844 });
+      for (const button of await page.getByRole('navigation').getByRole('button').all()) {
+        const target = await button.boundingBox();
+        assert.ok(target.width >= 44 && target.height >= 44, 'Navigation touch target at ' + width);
+      }
       for (const tab of ['Overview', 'Activity', 'Spending', 'Goals', 'Payday', 'Plan']) {
         await openTab(tab);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, tab + ' at ' + width);
