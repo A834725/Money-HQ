@@ -1,22 +1,25 @@
-import { KEY, keys, balanceKeys, cents, euros, today, shiftDay, validDate, split, suggestion, sum,
-  editTransaction, reserved, billOccurrences, nextBill, uid, scenarioRates } from './finance.js';
+import { calendar, reports } from './reports.js';
+import { extraActions } from './tools.js';
+import { KEY, keys, isDebt, isFuel, sources, goalIcons, availableForGoal, cents, euros, today, shiftDay, validDate, split, suggestion, sum,
+  editTransaction, billOccurrences, nextBill, uid, scenarioRates } from './finance.js';
 import { open, validate, withStorageLock } from './storage.js';
-import { $, escape as e, spreadsheetText, amount as money, displayDate, labelAccount, button, row, empty,
+import { glyph, $, escape as e, spreadsheetText, amount as money, displayDate, labelAccount, button, row, empty,
   field, select, accountOptions, grid, euroField, signedEuroField, dateField } from './ui.js';
 import { overview, activity, filterActivity, goals, spending, payday, planning, transactions, ordered } from './views.js';
 
 const store = await withStorageLock(() => open());
 let state = store.state;
 const view = {
-  tab: 'overview', range: '1M', filters: { search: '', account: '', from: '', to: '' }, spendMonth: '', activityLimit: 50,
+  day: '', reportMonth: '', tab: 'overview', range: '1M', filters: { search: '', account: '', from: '', to: '' }, spendMonth: '', activityLimit: 50,
   payday: { amount: '', date: today(), weights: { ...state.allocation }, explanation: '' },
   planning: 'investments', projectionDrafts: {},
 };
 const tabs = [
-  ['overview', 'Overview'], ['activity', 'Activity'], ['spending', 'Spending'],
-  ['goals', 'Goals'], ['payday', 'Payday'], ['plan', 'Plan'],
+  ['overview', 'Home', 'overview'], ['activity', 'Activity', 'activity'], ['quick', 'Add', 'plus'],
+  ['goals', 'Plan', 'target'], ['spending', 'Insights', 'insights'],
 ];
-const views = { overview, activity, spending, goals, payday, plan: planning };
+const views = { overview, activity, spending, goals, payday, plan: planning, calendar, reports };
+const journal = [];
 const dialog = $('dialog');
 const theme = matchMedia('(prefers-color-scheme: dark)');
 let refresh = () => {};
@@ -42,7 +45,7 @@ function notify(text) {
 function applyTheme() {
   const appearance = state.appearance === 'auto' ? (theme.matches ? 'dark' : 'light') : state.appearance;
   document.documentElement.dataset.theme = appearance;
-  document.querySelector('meta[name=theme-color]').content = appearance === 'dark' ? '#10151e' : '#f4f6fa';
+  document.querySelector('meta[name=theme-color]').content = appearance === 'dark' ? '#111715' : '#f5f6f2';
 }
 theme.addEventListener('change', applyTheme);
 function render({ preserveProjection = true } = {}) {
@@ -53,13 +56,16 @@ function render({ preserveProjection = true } = {}) {
   $('privacy').setAttribute('aria-pressed', state.privacy);
   $('storage-error').hidden = !store.error;
   $('storage-error').textContent = store.error ? 'Money HQ is read-only. Export the stored data or restore a backup from Settings. ' + store.error : '';
-  $('nav').innerHTML = tabs.map(([key, label]) =>
-    `<button type="button" data-action="navigate" data-id="${key}"${view.tab === key ? ' aria-current="page"' : ''}>
-    <span class="nav-icon nav-${key}" aria-hidden="true"></span>${label}</button>`).join('');
+  const current = ({ plan: 'goals', payday: 'goals', reports: 'spending', calendar: 'spending' })[view.tab] || view.tab;
+  $('nav').innerHTML = tabs.map(([key, label, icon]) =>
+    `<button type="button" data-action="${key === 'quick' ? 'quick' : 'navigate'}" data-id="${key}"${current === key ? ' aria-current="page"' : ''}>
+    <span>${glyph(icon, key === 'quick' ? 25 : 21)}</span>${label}</button>`).join('');
   refresh = views[view.tab](state, view) || (() => {});
   if (view.tab === 'payday' && !state.privacy) updatePayday();
 }
 function navigate(tab) {
+  if (!Object.hasOwn(views, tab)) return;
+  if (dialog.open) dialog.close();
   view.tab = tab;
   render();
   window.scrollTo(0, 0);
@@ -68,11 +74,18 @@ function navigate(tab) {
 function commit(change, message = '') {
   const next = structuredClone(state);
   change(next);
+  const previous = state;
   state = store.write(next);
+  view.payday.explanation = '';
+  if (message && message !== 'Appearance saved.') {
+    journal.unshift({ previous, message, time: new Date().toLocaleTimeString('en-IE', {hour:'2-digit', minute:'2-digit'}) });
+    if (journal.length > 10) journal.pop();
+  }
   if (message) notify(message);
 }
 function displayForm(title, content, save, { label = 'Save', remove } = {}) {
   dialogVersion++;
+  $('fields').oninput = null;
   $('dialog-title').textContent = title;
   $('fields').innerHTML = (state.privacy && save ? '<p class="hint privacy-note">Amounts entered here are visible while editing.</p>' : '') + content;
   dialog.scrollTop = 0;
@@ -125,28 +138,35 @@ function text(data, key) {
 const dateInput = (name, value) => dateField('Date', name, value, `max="${today()}" required`);
 const nameInput = (name, value = '') => field(name, 'name', value, 'required maxlength="80"');
 const options = () => state.categories.map(c => [c, c]);
-const categoryField = (current = state.categories[0]) => select('Category', 'category', options(), current);
+const categoryField = (current = state.categories[0]) => select('Category', 'category', state.categories.includes(current) ?
+  options() : [...options(), [current,current]], current);
 function checkedDate(value) {
   if (!validDate(value) || value > today()) throw Error('Enter a date on or before today.');
   return value;
 }
-function editor(id) {
+function editor(id, preset = {}) {
   const entry = state.transactions.find(t => t.id === id);
-  const oldType = entry?.type || 'expense';
-  const date = entry?.date.slice(0, 10) || today();
+  const oldType = entry?.type || preset.type || 'expense';
+  const date = entry?.date.slice(0, 10) || preset.date || today();
   const types = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']];
-  const category = entry?.category || state.categories[0];
+  const category = entry?.category || preset.category || state.categories[0];
   const pay = oldType === 'pay';
   if (oldType === 'adjustment') return editAdjustment(entry);
   const typeField = pay ? '<p class="hint">Edit the recorded split. Its total is the pay received.</p>'
     : select('Transaction type', 'type', types, oldType, 'id="edit-type"');
-  const accountField = `<div id="edit-account">${select('Account', 'account', accountOptions, entry?.account || 'revolut', 'id="edit-from"')}</div>`;
-  displayForm(entry ? 'Edit transaction' : 'New transaction',
+  const accountField = `<div id="edit-account">${select('Account', 'account', accountOptions(state), entry?.account || preset.account || 'revolut', 'id="edit-from"')}</div>`;
+  displayForm(entry ? 'Edit transaction' : preset.title || 'New transaction',
     `<div class="stack">${typeField}${grid(dateInput('date', date) +
       (pay ? '' : euroField('Amount (€)', 'amount', entry?.amount ?? '')))}
       ${pay ? grid(keys.map(k => euroField(labelAccount(k) + ' (€)', k, entry.parts[k])).join('')) :
-        grid(accountField + `<div id="edit-to">${select('To account', 'to', accountOptions, entry?.to || 'boi')}</div>
+        grid(accountField + `<div id="edit-to">${select('To account', 'to', accountOptions(state), entry?.to || 'boi', 'id="edit-dest"')}</div>
           <div id="edit-category">${categoryField(category)}</div>`)}
+      ${pay ? '' : `<div id="income-options" class="grid">
+        ${select('Source', 'source', Object.entries(sources), entry?.source || 'other')}
+        <div id="edit-fuel">${field('Keep for fuel (€)', 'fuel', entry?.fuel ? euros(entry.fuel) : '', 'inputmode="decimal" placeholder="Optional"')}</div>
+        </div>
+        <label id="carry-fuel" class="check"><input type="checkbox" name="carry" ${entry?.carryFuel ? 'checked' : ''}>
+          Move reserved fuel money first</label>`}
       <label class="field">Note<textarea name="note" rows="2" maxlength="${Math.max(300, entry?.note.length || 0)}"
       placeholder="Optional">
 ${e(entry?.note)}</textarea></label>
@@ -180,6 +200,15 @@ ${e(entry?.note)}</textarea></label>
         if (['income', 'expense'].includes(type) && updated.account === 't212' && data.get('portfolio') === 'result') {
           updated.portfolioResult = true;
         }
+        if (type === 'income' && !updated.portfolioResult) {
+          updated.source = data.get('source');
+          if (updated.account !== 't212' && data.get('fuel')) {
+            const fuel = positive(data.get('fuel'), true);
+            if (fuel > updated.amount) throw Error('Fuel cannot exceed the income received.');
+            if (fuel) updated.fuel = fuel;
+          }
+        }
+        if (type === 'transfer' && data.has('carry') && ![updated.account, updated.to].includes('t212')) updated.carryFuel = true;
         if (type === 'expense') {
           const category = data.get('newCategory').trim() || data.get('category');
           updated.category = state.categories.find(c => c.toLocaleLowerCase('en-IE') === category.toLocaleLowerCase('en-IE')) || category;
@@ -195,6 +224,10 @@ ${e(entry?.note)}</textarea></label>
   if (!pay) {
     const updateFields = () => {
       const type = $('edit-type').value;
+      const portfolio = $('edit-from').value === 't212';
+      $('carry-fuel').hidden = type !== 'transfer' || portfolio || $('edit-dest').value === 't212';
+      $('income-options').hidden = type !== 'income' || (portfolio && $('form').elements.portfolio.value === 'result');
+      $('edit-fuel').hidden = portfolio;
       $('edit-to').hidden = type !== 'transfer';
       $('edit-category').hidden = type !== 'expense';
       $('edit-new-category').hidden = type !== 'expense';
@@ -202,13 +235,15 @@ ${e(entry?.note)}</textarea></label>
     };
     $('edit-type').addEventListener('change', updateFields);
     $('edit-from').addEventListener('change', updateFields);
+    $('edit-dest').addEventListener('change', updateFields);
+    $('form').elements.portfolio.addEventListener('change', updateFields);
     updateFields();
   }
 }
 function editAdjustment(entry) {
-  const account = labelAccount(entry.account);
+  const account = e(labelAccount(entry.account, state));
   displayForm('Edit balance adjustment',
-    `<div class="stack"><p class="hint">${account}. A positive change increases the recorded balance${entry.account === 'debt' ? ' owed' : ''}.</p>
+    `<div class="stack"><p class="hint">${account}. A positive change increases the recorded balance${isDebt(entry.account) ? ' owed' : ''}.</p>
     ${grid(dateInput('date', entry.date.slice(0, 10)) + signedEuroField('Signed change (€)', 'amount', entry.amount))}</div>`,
     data => {
       const amount = cents(data.get('amount'), 2);
@@ -218,16 +253,29 @@ function editAdjustment(entry) {
     }, { remove: () => commit(next => editTransaction(next, null, entry.id), 'Balance adjustment deleted.') });
 }
 function editBalances() {
+  const balanceKeys = Object.keys(state.balances);
   displayForm('Edit balances',
     `<p class="hint">Enter current balances. Changes are recorded as adjustments dated today and excluded from income and spending.</p>
-    <div class="spaced">${grid(balanceKeys.map(k => (k === 'debt' ? euroField : signedEuroField)(labelAccount(k) + ' (€)', k, state.balances[k])).join(''))}</div>`,
+    <div class="spaced">${grid(balanceKeys.map(k => (isDebt(k) ? euroField : signedEuroField)(e(labelAccount(k, state)) + ' (€)', k, state.balances[k])).join(''))}</div>
+    <div id="balance-changes" class="spaced" aria-live="polite"></div>`,
     data => commit(next => {
       for (const key of balanceKeys) {
-        const value = key === 'debt' ? positive(data.get(key), true) : cents(data.get(key));
+        const value = isDebt(key) ? positive(data.get(key), true) : cents(data.get(key));
         const amount = value - next.balances[key];
         if (amount) editTransaction(next, { id: uid(), type: 'adjustment', account: key, date: today(), amount, note: 'Manual balance correction' });
       }
     }, 'Balances updated.'));
+  const changes = () => {
+    const data = new FormData($('form'));
+    const lines = balanceKeys.map(k => {
+      try {
+        const diff = cents(data.get(k)) - state.balances[k];
+        return diff ? row(e(labelAccount(k, state)), (diff > 0 ? '+' : '') + money(state, diff)) : '';
+      } catch { return ''; }
+    }).join('');
+    $('balance-changes').innerHTML = lines ? '<h3>Corrections to record</h3>' + lines : '';
+  };
+  $('fields').querySelectorAll('input').forEach(input => input.addEventListener('input', changes));
 }
 function editGoal(id) {
   const goal = state.goals.find(g => g.id === id);
@@ -235,13 +283,15 @@ function editGoal(id) {
     `<div class="stack">${nameInput('Goal name', goal?.name)}${grid(euroField('Target (€)', 'target', goal?.target ?? '') +
       dateField('Deadline (optional)', 'deadline', goal?.deadline || '') +
       select('Goal type', 'kind', [['standard', 'Savings goal'], ['emergency', 'Emergency fund']], goal?.kind || 'standard') +
-      select('Reserve from', 'account', accountOptions.filter(([k]) => k === 'boi' || k === 'vault'), goal?.account || 'boi'))}</div>`,
+      select('Reserve from', 'account', accountOptions(state).filter(([k]) => k === 'boi' || k === 'vault'), goal?.account || 'boi') +
+      select('Priority', 'priority', [['1','High'],['2','Normal'],['3','Low']], String(goal?.priority || 2)) +
+      select('Icon', 'icon', Object.entries(goalIcons), goal?.icon || 'target'))}</div>`,
     data => {
       const updated = { id: goal?.id || uid(), name: text(data, 'name'), target: positive(data.get('target')),
         deadline: data.get('deadline') || null, account: data.get('account'), kind: data.get('kind'),
-        contributions: goal?.contributions || [] };
+        priority: Number(data.get('priority')), icon: data.get('icon'), contributions: goal?.contributions || [] };
       const total = sum(updated.contributions.map(c => c.amount));
-      if (goal && updated.account !== goal.account && total > Math.max(0, state.balances[updated.account] - reserved(state, updated.account))) {
+      if (goal && updated.account !== goal.account && total > Math.max(0, availableForGoal(state, updated.account))) {
         throw Error('The destination account does not have enough unreserved cash.');
       }
       commit(next => {
@@ -250,6 +300,14 @@ function editGoal(id) {
     }, {
       remove: goal ? () => commit(next => { next.goals = next.goals.filter(g => g.id !== id); }, 'Goal deleted and reservations released.') : undefined,
     });
+  if (!goal) {
+    const { kind, priority, icon } = $('form').elements;
+    kind.onchange = () => {
+      const emergency = kind.value === 'emergency';
+      if (priority.value === (emergency ? '2' : '1')) priority.value = emergency ? '1' : '2';
+      if (icon.value === (emergency ? 'target' : 'shield')) icon.value = emergency ? 'shield' : 'target';
+    };
+  }
 }
 function contribution(goalId, contributionId = '') {
   const goal = state.goals.find(g => g.id === goalId);
@@ -261,7 +319,7 @@ function contribution(goalId, contributionId = '') {
     data => {
       const amount = positive(data.get('amount'));
       const increase = amount - (existing?.amount || 0);
-      if (increase > Math.max(0, state.balances[goal.account] - reserved(state, goal.account))) {
+      if (increase > Math.max(0, availableForGoal(state, goal.account))) {
         throw Error('There is not enough unreserved cash in this account.');
       }
       const updated = { id: existing?.id || uid(), amount, date: checkedDate(data.get('date')) };
@@ -287,7 +345,7 @@ function contributions(id) {
 function editBudget(category) {
   const old = state.budgets.find(b => b.category === category);
   displayForm(old ? 'Edit category budget' : 'New category budget',
-    grid(categoryField(old?.category) + euroField('Monthly limit (€)', 'amount', old?.amount ?? '')),
+    grid(categoryField(old?.category || category || undefined) + euroField('Monthly limit (€)', 'amount', old?.amount ?? '')),
     data => {
       const updated = { category: data.get('category'), amount: positive(data.get('amount')) };
       commit(next => {
@@ -339,7 +397,7 @@ function toggleBillPaid(value) {
       bill.paid.push(due);
       paid = true;
     }
-  });
+  }, 'Bill payment updated.');
   render();
   billPayments(id, due);
   notify(paid ? 'Occurrence marked paid.' : 'Occurrence marked unpaid.');
@@ -375,9 +433,9 @@ function updatePayday() {
 function applySuggestion() {
   const result = suggestion(state, positive(view.payday.amount));
   view.payday.weights = result.weights;
-  view.payday.explanation = `Set aside ${money(state, result.billsGap)} in the vault for bills after available cash. ` +
+  view.payday.explanation = `Revolut needs ${money(state, result.dailyNeeds)} for your buffer and fuel. You need ${money(state, result.billsGap)} in the vault for bills after available cash. ` +
     (result.overdueTotal ? `The bill total includes ${money(state, result.overdueTotal)} overdue in the past 30 days. ` : '') +
-    `Dated goals need ${money(state, result.goals)} per month. After available cash, they need ${money(state, result.goalGap)} from this pay.` +
+    `Your goals call for ${money(state, result.goals)} at this review. After available cash, they need ${money(state, result.goalGap)} from this pay.` +
     (result.reserveGap ? ` Existing reservations need ${money(state, result.reserveGap)} to be fully backed.` : '') +
     (result.overdraft ? ` Another ${money(state, result.overdraft)} covers negative balances before those bills or goals can be funded.` : '') +
     (result.shortfall ? ` The rounded split leaves ${money(state, result.shortfall)} of those needs unfunded.` : '');
@@ -395,16 +453,23 @@ function backupOptions() {
   try {
     const original = store.originalBackup();
     const previous = store.previousBackup();
-    return original || previous ? `<div class="actions spaced">
+    const v2 = store.preV3();
+    return original || previous || v2 ? `<div class="actions spaced">
+      ${v2 ? button('Export pre-V3 copy', 'backup-v2', 'text-button') : ''}
       ${original ? button('Export pre-upgrade copy', 'backup-original', 'text-button') : ''}
       ${previous ? button('Export pre-restore copy', 'backup-previous', 'text-button') : ''}</div>` : '';
   } catch { return ''; }
 }
 function settings() {
+  let lastExport;
+  try { lastExport = localStorage.getItem(KEY + '.exported'); } catch { /* Optional reminder. */ }
+  const reminder = validDate(lastExport) ? 'Last export started on ' + displayDate(lastExport) +
+    (lastExport < shiftDay(today(), -30) ? '. A new backup is due.' : '.') : 'No recent export. Save a backup now.';
   displayForm('Settings', `<div class="stack">
     ${select('Appearance', 'appearance', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], state.appearance)}
+    <div><h3>Money HQ 3.0</h3><div class="actions spaced">${button('Spending plan', 'safe')}${button('Customise overview', 'widgets')}${button('Accounts', 'extras')}${button('Change history', 'changes')}</div></div>
     <div><h3>Categories</h3><div class="actions spaced">${button('Manage categories', 'categories')}</div></div>
-    <div><h3>Data and backup</h3><p class="hint spaced">Your records are stored in this browser on this device. Save a JSON backup before changing phones or clearing browser data.</p>
+    <div><h3>Data and backup</h3><p class="hint spaced">Your records are stored in this browser on this device. ${reminder} Keep unencrypted exports private.</p>
     <div class="actions spaced">${button('Export backup', 'backup')}${button('Export CSV', 'csv')}${button('Restore backup', 'import')}</div>
     ${backupOptions()}
     <label class="field" hidden id="import-label">Backup JSON<input id="import-file" type="file" accept=".json,application/json"></label></div>
@@ -414,7 +479,7 @@ function settings() {
 function categories() {
   displayForm('Expense categories', button('Add category', 'category', 'primary') +
     `<div class="spaced">${state.categories.map(name => row(e(name),
-      button('Edit', 'category', 'text-button', name, 'Edit ' + name))).join('')}</div>`);
+      isFuel(name) ? button('Fuel limit', 'fuel-budget', 'text-button') : button('Edit', 'category', 'text-button', name, 'Edit ' + name))).join('')}</div>`);
 }
 function editCategory(category) {
   const existing = state.categories.includes(category);
@@ -447,9 +512,10 @@ function download(body, type, filename) {
 }
 function csv() {
   const quote = value => '"' + String(value ?? '').replace(/"/g, '""') + '"';
-  const rows = [['Date', 'Type', 'Amount EUR', 'Account', 'To account', 'Category', 'Note', ...keys.map(k => labelAccount(k) + ' split EUR'), 'Portfolio income or fee'],
-    ...ordered(state).map(t => [t.date, t.type, euros(t.parts ? sum(Object.values(t.parts)) : t.amount), t.account && labelAccount(t.account), t.to && labelAccount(t.to),
-      spreadsheetText(t.category || ''), spreadsheetText(t.note), ...keys.map(k => t.parts ? euros(t.parts[k]) : ''), t.portfolioResult ? 'Yes' : ''])];
+  const rows = [['Date', 'Type', 'Amount EUR', 'Account', 'To account', 'Category', 'Note', ...keys.map(k => labelAccount(k) + ' split EUR'), 'Portfolio income or fee', 'Income source', 'For fuel EUR', 'Move fuel first'],
+    ...ordered(state).map(t => [t.date, t.type, euros(t.parts ? sum(Object.values(t.parts)) : t.amount), t.account && spreadsheetText(labelAccount(t.account, state)), t.to && spreadsheetText(labelAccount(t.to, state)),
+      spreadsheetText(t.category || ''), spreadsheetText(t.note), ...keys.map(k => t.parts ? euros(t.parts[k]) : ''), t.portfolioResult ? 'Yes' : '',
+      t.type === 'pay' ? 'Wages' : sources[t.source] || '', t.fuel ? euros(t.fuel) : '', t.carryFuel ? 'Yes' : ''])];
   download('\uFEFF' + rows.map(r => r.map(quote).join(',')).join('\r\n'), 'text/csv;charset=utf-8', 'money-hq-transactions.csv');
 }
 async function restore(file, version) {
@@ -465,6 +531,8 @@ async function restore(file, version) {
     mutate(() => {
       if (state !== snapshot) throw Error('Records changed while the backup was being read. Try again.');
       state = store.write(restored, true);
+      journal.length = 0;
+      try { localStorage.removeItem(KEY + '.exported'); } catch { /* Optional reminder. */ }
       view.payday = { amount: '', date: today(), weights: { ...state.allocation }, explanation: '' };
       view.filters = { search: '', account: '', from: '', to: '' };
       view.activityLimit = 50;
@@ -475,6 +543,20 @@ async function restore(file, version) {
   } catch (issue) { formError('Backup could not be restored. ' + issue.message); }
 }
 const actions = {
+  ...extraActions({ getState: () => state, view, editor, editBudget, displayForm, finishForm, commit, positive,
+    checkedDate, notify, formError, journal, navigate, currentDialog: () => dialogVersion,
+    undo: () => {
+      const item = journal[0];
+      if (!item) return;
+      state = store.write({ ...item.previous, privacy: state.privacy, appearance: state.appearance });
+      journal.shift();
+      view.payday = { amount: '', date: today(), weights: { ...state.allocation }, explanation: '' };
+      view.projectionDrafts = {};
+      view.filters = { search: '', account: '', from: '', to: '' };
+      finishForm({ preserveProjection: false });
+      notify('Change undone.');
+    } }),
+  payday: () => navigate('payday'),
   navigate, activity: () => navigate('activity'), goals: () => navigate('goals'),
   range: id => { view.range = id; render(); document.querySelector(`[data-action="range"][data-id="${id}"]`)?.focus(); },
   transaction: editor, balances: editBalances, goal: editGoal, contribution, contributions,
@@ -483,6 +565,7 @@ const actions = {
     const input = $('form').elements.namedItem(name);
     if (!(input instanceof HTMLInputElement)) return;
     input.value = input.value.startsWith('-') ? input.value.slice(1) : '-' + input.value;
+    input.dispatchEvent(new Event('input'));
     input.focus();
   },
   budget: editBudget, bill: editBill, 'bill-payments': billPayments, 'toggle-bill-paid': toggleBillPaid, categories, category: editCategory,
@@ -522,7 +605,9 @@ const actions = {
   backup: () => {
     const body = store.error ? store.rawBackup() : JSON.stringify(state, null, 2);
     download(body || '', 'application/json', store.error ? 'money-hq-original.json' : 'money-hq-backup.json');
+    if (!store.error) try { localStorage.setItem(KEY + '.exported', today()); } catch { /* Optional reminder. */ }
   },
+  'backup-v2': () => download(store.preV3(), 'application/json', 'money-hq-pre-v3.json'),
   'backup-original': () => download(store.originalBackup(), 'application/json', 'money-hq-pre-upgrade.json'),
   'backup-previous': () => download(store.previousBackup(), 'application/json', 'money-hq-pre-restore.json'),
   csv,
@@ -530,6 +615,8 @@ const actions = {
   reset: () => {
     if (!confirm('Permanently erase all Money HQ records and local recovery copies? Export a backup first if you need it.')) return;
     state = store.erase();
+    journal.length = 0;
+    try { localStorage.removeItem(KEY + '.exported'); } catch { /* Optional reminder. */ }
     view.payday = { amount: '', date: today(), weights: { ...state.allocation }, explanation: '' };
     dialog.close();
     navigate('overview');
@@ -537,7 +624,21 @@ const actions = {
     notify('Money HQ data erased.');
   },
 };
-const lockedActions = new Set(['save-weights', 'clear-basis', 'reset', 'toggle-bill-paid']);
+// Swiping only opens the editor. Deletion always requires a separate confirmation.
+let swipe;
+$('main').addEventListener('pointerdown', event => {
+  const row = event.target.closest('.transaction[data-entry]');
+  swipe = event.isPrimary && event.pointerType === 'touch' && row && !event.target.closest('button')
+    ? { id: row.dataset.entry, start: event.clientX, y: event.clientY, pointer: event.pointerId } : null;
+});
+$('main').addEventListener('pointercancel', () => { swipe = null; });
+$('main').addEventListener('pointerup', event => {
+  const start = swipe;
+  swipe = null;
+  if (start && start.pointer === event.pointerId && start.start - event.clientX >= 55 &&
+      Math.abs(event.clientY - start.y) < 30 && !pending && !dialog.open) editor(start.id);
+});
+const lockedActions = new Set(['undo', 'save-weights', 'clear-basis', 'reset', 'toggle-bill-paid']);
 document.addEventListener('click', event => {
   const target = event.target.closest('button[data-action]');
   if (!target || pending) return;
@@ -576,6 +677,7 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('change', event => {
   const { target } = event;
+  if (['cal-month', 'report-month'].includes(target.id)) actions[target.id](target.value);
   if (target.id === 'import-file' && target.files[0]) {
     const file = target.files[0];
     target.value = '';
@@ -598,7 +700,10 @@ $('main').addEventListener('submit', event => {
       const amount = positive(data.get('amount'));
       const weights = weightsFrom(data);
       const entry = { id: uid(), type: 'pay', amount, parts: split(amount, weights), date: checkedDate(data.get('date')), note: '' };
-      commit(next => editTransaction(next, entry), 'Pay cheque recorded.');
+      commit(next => {
+        editTransaction(next, entry);
+        if (next.preferences.nextPay && next.preferences.nextPay <= entry.date) next.preferences.nextPay = null;
+      }, 'Pay cheque recorded.');
       view.payday.amount = '';
       view.payday.explanation = '';
       render();

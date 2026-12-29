@@ -1,7 +1,8 @@
-import { KEY, LIMIT, keys, balanceKeys, balances, defaultCategories, defaultPlans, scenarioRates,
+import { ledgerKeys, bankKeys, sources, goalIcons, isDebt, isFuel, defaultPreferences, KEY, LIMIT, keys, balanceKeys, balances, defaultCategories, defaultPlans, scenarioRates,
   validDate, today, percentageUnits, sum } from './finance.js';
 
-export const VERSION = 4;
+export const VERSION = 5;
+export const PRE_V3 = KEY + '.before-v3';
 export const ORIGINAL = KEY + '.before-v2';
 export const BEFORE_RESTORE = KEY + '.before-restore';
 
@@ -10,7 +11,7 @@ export function withStorageLock(task) {
   return locks ? locks.request(KEY, task) : Promise.resolve().then(task);
 }
 export const initial = () => ({
-  version: VERSION, balances: balances(), allocation: { boi: 40, revolut: 30, vault: 20, t212: 10 },
+  version: VERSION, balances: balances(), extras: [], preferences: defaultPreferences(), allocation: { boi: 40, revolut: 30, vault: 20, t212: 10 },
   transactions: [], goals: [], budgets: [], recurring: [], presets: [], categories: [...defaultCategories],
   appearance: 'auto', privacy: false, investmentBasis: null, historyStart: today(), plans: defaultPlans(),
 });
@@ -48,7 +49,7 @@ function ledgerDate(value) {
   }
   return fail('transaction date');
 }
-function transaction(t) {
+function transaction(t, accounts = ledgerKeys, all = balanceKeys) {
   if (!object(t)) fail('transaction');
   const type = oneOf(t.type, ['pay', 'expense', 'income', 'transfer', 'adjustment'], 'transaction type');
   const result = {
@@ -61,13 +62,25 @@ function transaction(t) {
     result.parts = byKeys(t.parts, keys, (v, k) => integer(v, k, result.legacy ? -LIMIT : 0));
     if (!result.legacy && sum(Object.values(result.parts)) !== result.amount) fail('payday split');
   } else {
-    result.account = oneOf(t.account, type === 'adjustment' ? balanceKeys : keys, 'account');
+    result.account = oneOf(t.account, type === 'adjustment' ? all : accounts, 'account');
   }
-  if (type === 'transfer') result.to = oneOf(t.to, keys.filter(k => k !== result.account), 'destination');
+  if (type === 'transfer') result.to = oneOf(t.to, accounts.filter(k => k !== result.account), 'destination');
   if (type === 'expense') result.category = string(t.category, 'category', 80);
   if (t.portfolioResult !== undefined) {
     if (t.portfolioResult !== true || result.account !== 't212' || !['income', 'expense'].includes(type)) fail('portfolio result');
     result.portfolioResult = true;
+  }
+  if (t.source !== undefined) {
+    if (type !== 'income' || result.portfolioResult) fail('income source');
+    result.source = oneOf(t.source, Object.keys(sources), 'income source');
+  }
+  if (t.fuel !== undefined) {
+    if (type !== 'income' || t.account === 't212') fail('fuel reservation');
+    result.fuel = integer(t.fuel, 'fuel amount', 1, t.amount);
+  }
+  if (t.carryFuel !== undefined) {
+    if (type !== 'transfer' || t.carryFuel !== true || [t.account, t.to].includes('t212')) fail('fuel transfer');
+    result.carryFuel = true;
   }
   return result;
 }
@@ -125,14 +138,33 @@ function plans(value) {
 export function validate(data) {
   if (!object(data)) fail('backup');
   if (data.version === undefined || data.version === 1) return validate(migrate(data));
-  if (![2, 3, VERSION].includes(data.version)) fail('schema version');
+  if (![2, 3, 4, VERSION].includes(data.version)) fail('schema version');
+  const current = data.version === VERSION;
+  const extras = current ? unique(list(data.extras, 'extra accounts').map(x => {
+    if (!object(x)) fail('extra account');
+    const kind = oneOf(x.kind, ['bank', 'asset', 'loan'], 'account kind');
+    if (!id(x.id).startsWith(kind + '-') || !/^[a-z0-9-]+$/.test(x.id)) fail('extra account ID');
+    return { id: x.id, kind, name: string(x.name, 'account name', 48) };
+  })) : [];
+  if (extras.length > 50) fail('account count');
+  const accounts = current ? bankKeys({ extras }) : keys;
+  const all = current ? [...balanceKeys, ...extras.map(x => x.id)] : [...keys, 'debt'];
+  const prefs = current ? data.preferences : defaultPreferences();
+  if (!object(prefs)) fail('preferences');
+  const preferences = {
+    buffer: integer(prefs.buffer, 'minimum buffer', 0),
+    nextPay: prefs.nextPay === null ? null : date(prefs.nextPay),
+    hidden: unique(list(prefs.hidden, 'dashboard').map(v =>
+      oneOf(v, ['accounts', 'month', 'goals', 'recent', 'insight'], 'dashboard item')), v => v),
+  };
   let contributionCount = 0;
   let paymentCount = 0;
   const result = {
     version: VERSION,
-    balances: byKeys(data.balances, balanceKeys, (v, k) => integer(v, k, k === 'debt' ? 0 : -LIMIT)),
+    extras, preferences,
+    balances: byKeys(data.balances, all, (v, k) => integer(v, k, isDebt(k) ? 0 : -LIMIT)),
     allocation: allocation(data.allocation),
-    transactions: unique(list(data.transactions, 'transactions').map(transaction)),
+    transactions: unique(list(data.transactions, 'transactions').map(t => transaction(t, accounts, all))),
     categories: unique(list(data.categories, 'categories').map(v => string(v, 'category', 80)), x => x),
     goals: unique(list(data.goals, 'goals').map(g => {
       if (!object(g)) fail('goal');
@@ -141,6 +173,8 @@ export function validate(data) {
       if (contributionCount > 25000) fail('total contribution count');
       return { id: id(g.id), name: string(g.name, 'goal name', 80), kind: oneOf(g.kind, ['standard', 'emergency'], 'goal type'),
         target: integer(g.target, 'goal target', 1), account: oneOf(g.account, ['boi', 'vault'], 'goal account'),
+        priority: integer(g.priority ?? (g.kind === 'emergency' ? 1 : 2), 'goal priority', 1, 3),
+        icon: oneOf(g.icon ?? (g.kind === 'emergency' ? 'shield' : 'target'), Object.keys(goalIcons), 'goal icon'),
         deadline: g.deadline === null ? null : date(g.deadline),
         contributions: unique(entries.map(c => {
           if (!object(c)) fail('contribution');
@@ -168,15 +202,16 @@ export function validate(data) {
     appearance: oneOf(data.appearance, ['auto', 'light', 'dark'], 'appearance'),
     privacy: oneOf(data.privacy, [true, false], 'privacy preference'),
     historyStart: past(data.historyStart),
-    plans: data.version === VERSION ? plans(data.plans) : defaultPlans(),
+    plans: data.version >= 4 ? plans(data.plans) : defaultPlans(),
   };
   const categories = new Set(result.categories);
   for (const entry of result.transactions) if (entry.type === 'expense') categories.add(entry.category);
   for (const budget of result.budgets) categories.add(budget.category);
+  if (!current && ![...categories].some(isFuel)) categories.add('Fuel');
   result.categories = list(categories.size ? [...categories] : [...defaultCategories], 'categories');
 
   // Bound aggregate exposure so cent arithmetic stays exact even for adversarial backups.
-  const exposure = Object.values(result.balances).map(Math.abs);
+  const exposure = [...Object.values(result.balances).map(Math.abs), preferences.buffer];
   for (const t of result.transactions) {
     exposure.push(Math.abs(t.amount));
     if (t.parts) exposure.push(...Object.values(t.parts).map(Math.abs));
@@ -206,6 +241,9 @@ export function open(storage, getStorage = () => globalThis.localStorage) {
         if ((decoded.version === undefined || decoded.version === 1) && storage.getItem(ORIGINAL) === null) {
           storage.setItem(ORIGINAL, raw);
         }
+        if ([2, 3, 4].includes(decoded.version) && storage.getItem(PRE_V3) === null) {
+          storage.setItem(PRE_V3, raw);
+        }
         if (storage.getItem(KEY) !== raw) throw Error('Records changed in another tab. Reload Money HQ.');
         const migrated = JSON.stringify(state);
         storage.setItem(KEY, migrated);
@@ -220,6 +258,7 @@ export function open(storage, getStorage = () => globalThis.localStorage) {
     state, error,
     rawBackup: () => raw,
     originalBackup: () => storage?.getItem(ORIGINAL),
+    preV3: () => storage?.getItem(PRE_V3),
     previousBackup: () => storage?.getItem(BEFORE_RESTORE),
     write(candidate, restore = false) {
       if (error && !restore) throw Error('Restore a validated backup to resume editing.');
@@ -256,6 +295,7 @@ export function open(storage, getStorage = () => globalThis.localStorage) {
       if (storage.getItem(KEY) !== raw) throw Error('Records changed in another tab. Reload before erasing.');
       storage.removeItem(BEFORE_RESTORE);
       storage.removeItem(ORIGINAL);
+      storage.removeItem(PRE_V3);
       storage.removeItem(KEY);
       raw = null;
       error = null;

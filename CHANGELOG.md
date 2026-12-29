@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.0
+
+- Refreshed the iPhone layout, light and dark themes, app icon and quick actions. Home now has a customisable overview with spending and fuel details.
+- Added split one-off income and a Fuel category with an optional monthly limit. Money set aside for fuel stays in the receiving account and can follow a transfer.
+- Added a Revolut buffer, next payday, purchase preview, goal priorities, weekly targets and updated payday suggestions.
+- Added a calendar, printable monthly reports, year view, statement review with duplicate warnings, optional named accounts, a balance correction preview and session undo.
+- Upgraded the existing ledger to data format 5 with a pre-V3 recovery copy. Preserved all four original payday accounts, existing balances and previous JSON import support.
+- Expanded migration, offline, calculation and phone layout tests and refreshed the integrity-checked service worker.
+
 ## 2.1.0
 
 - Redesigned the iPhone dashboard and bottom navigation, refreshed light and dark themes, and added touch scrubbing to net worth and projection charts.

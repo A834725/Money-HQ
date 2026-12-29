@@ -1,4 +1,4 @@
-import { format, euros, ACCOUNTS, keys } from './finance.js';
+import { format, euros, ACCOUNTS, bankKeys } from './finance.js';
 
 export const $ = id => document.getElementById(id);
 export const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
@@ -13,7 +13,7 @@ const dateFormat = new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'sh
 const monthFormat = new Intl.DateTimeFormat('en-IE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 export const displayDate = date => dateFormat.format(new Date(date.slice(0, 10) + 'T12:00Z'));
 export const displayMonth = month => monthFormat.format(new Date(month + '-01T12:00Z'));
-export const labelAccount = key => ACCOUNTS[key]?.[0] || 'Outstanding debt';
+export const labelAccount = (key, state) => ACCOUNTS[key]?.[0] || state?.extras.find(x => x.id === key)?.name || 'Outstanding debt';
 export const button = (label, action, style = 'secondary', id = '', aria = '') =>
   `<button type="button" class="${style}" data-action="${action}" data-id="${escape(id)}"${aria ? ` aria-label="${escape(aria)}"` : ''}>${label}</button>`;
 export const card = (title, content, action = '') =>
@@ -30,7 +30,7 @@ export const field = (label, name, value = '', attributes = '') =>
 export const select = (label, name, options, current, extra = '') =>
   `<label class="field">${label}<select name="${name}" ${extra}>${options.map(([key, text]) =>
     `<option value="${escape(key)}"${key === current ? ' selected' : ''}>${escape(text)}</option>`).join('')}</select></label>`;
-export const accountOptions = keys.map(k => [k, labelAccount(k)]);
+export const accountOptions = state => bankKeys(state).map(k => [k, labelAccount(k, state)]);
 export const grid = content => `<div class="grid">${content}</div>`;
 export const euroField = (label, name, value = '', extra = '') =>
   field(label, name, value === '' ? '' : euros(value), `inputmode="decimal" maxlength="15" required ${extra}`);
@@ -63,10 +63,12 @@ export function chart(canvas, range, data, selected, report) {
     if (!ctx) return;
     ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    ctx.strokeStyle = '#ffffff24';
+    ctx.strokeStyle = '#ffffff18';
+    ctx.setLineDash([3, 5]);
     for (const y of [16, height / 2, height - 15]) {
       ctx.beginPath(); ctx.moveTo(6, y); ctx.lineTo(width - 6, y); ctx.stroke();
     }
+    ctx.setLineDash([]);
     const points = amounts.map((n, i) => [
       8 + relative(data[i], i) * (width - 16),
       max === min ? height / 2 : height - 19 - (n - min) / (max - min) * (height - 38),
@@ -86,7 +88,7 @@ export function chart(canvas, range, data, selected, report) {
     const [x, y] = points[index];
     ctx.beginPath(); ctx.moveTo(x, 6); ctx.lineTo(x, height - 8);
     ctx.strokeStyle = accent + '6b'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fillStyle = '#f6fffe'; ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill(); ctx.strokeStyle = '#163d33'; ctx.lineWidth = 2; ctx.stroke();
   }
   range.max = data.length - 1;
   range.value = selected;
@@ -113,3 +115,37 @@ export function chart(canvas, range, data, selected, report) {
   draw(selected);
   return () => observer.disconnect();
 }
+
+const paths = {
+  overview: 'M3 10 12 3l9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2Z',
+  activity: 'M3 7h17l-4-4M21 17H4l4 4',
+  plus: 'M12 5v14M5 12h14',
+  target: 'M21 12a9 9 0 1 1-9-9M17 12a5 5 0 1 1-5-5M12 12 21 3M17 7V3M17 7h4',
+  insights: 'M4 20v-6m8 6V4m8 16V9',
+  plane: 'm3 10 8-1 6-6q4-3 4 1 0 1-1 2l-5 5-1 9-2 1-2-7-5 3-2-1 3-4-4-1Z',
+  shield: 'M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5ZM8 12l3 3 5-6',
+  bag: 'M4 7h16l1 14H3L4 7ZM9 10V6a3 3 0 1 1 6 0v4',
+  fuel: 'M2 21h14M4 21V5q0-2 2-2h6q2 0 2 2v16M4 10h10m0 3h1q2 0 2 2v2a2 2 0 0 0 4 0V8l-4-4m4 7h-1q-2 0-2-2V6',
+  wallet: 'M20 9V7H5C2 7 2 4 5 4h12v3M3 6v12q0 2 2 2h15v-4m1-5h-5a2.5 2.5 0 0 0 0 5h5Z',
+  gift: 'M3 8h18v4H3ZM5 12v9h14v-9M12 8v13M12 8C1 8 5-3 12 8c7-11 11 0 0 0Z',
+  bank: 'M2 9l10-6 10 6H2Zm4 3v6m6-6v6m6-6v6M3 21h18',
+  card: 'M5 4h14q3 0 3 3v10q0 3-3 3H5q-3 0-3-3V7q0-3 3-3ZM2 9h20M6 15h4',
+  up: 'M5 18 18 5m-10 0h10v10', down: 'M19 6 6 19m10 0H6V9',
+  chart: 'M3 18l7-7 4 4 7-9M15 6h6v6',
+  calendar: 'M3 5h18v16H3ZM7 3v4m10-4v4M3 10h18M8 15h1m4 0h1',
+  info: 'M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0Zm8 4v-5m0-3v.2',
+  right: 'm9 6 6 6-6 6', left: 'm15 6-6 6 6 6',
+  slider: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0Zm6 10a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z',
+  report: 'M5 3h10l4 4v14H5ZM9 9h3m-3 4h6m-6 4h6',
+  undo: 'M4 10h11a5 5 0 0 1 0 10h-4M9 5l-5 5 5 5',
+};
+export function glyph(name, size = 21) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name === 'home' ? 'overview' : name] || paths.wallet}"/></svg>`;
+}
+export function switcher(items, active) {
+  return `<div class="switcher" role="group" aria-label="Sections">${items.map(([id, name]) =>
+    `<button type="button" data-action="navigate" data-id="${id}" aria-pressed="${active === id}">${name}</button>`).join('')}</div>`;
+}
+export const planTabs = active => switcher([['goals','Goals'],['payday','Payday'],['plan','Forecasts']], active);
+export const insightTabs = active => switcher([['spending','Spending'],['calendar','Calendar'],['reports','Reports']], active);

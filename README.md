@@ -1,19 +1,41 @@
-# Money HQ
+# Money HQ 3
 
-Money HQ is a local-first personal finance PWA for EUR accounts. It runs from a static HTTPS site and stores records in the browser on the current device.
+Money HQ is an installable, local-first EUR finance app. The static site works offline after setup. Records stay in this browser on this device. There are no bank connections, cross-device sync or analytics.
 
-## Get started
+## Start here
 
-On the Overview tab, use **Edit balances** to enter current values for Bank of Ireland savings, Revolut spending, the future expenses vault, Trading 212 and outstanding debt. Use Activity to record income, expenses and transfers. If working back from known balances, enter your activity first and then reconcile the resulting balances to your current statements.
+If you already use Money HQ, export a JSON backup from Settings before upgrading. Keep the same installation and site address. V3 reads your existing balances and history automatically.
 
-- **Overview** shows net worth, account balances, month-on-month totals, recent activity and goal summaries. Tap or drag the chart to inspect a point, or use its labelled slider. The eye button masks calculated amounts, hides charts and temporarily hides the inline payday and projection forms. Editing dialogues and exported files display the underlying amounts.
-- **Activity** supports backdated entries, transfers and custom expense categories. A transfer changes both accounts and leaves total net worth, income and spending unaffected. Editing and deleting an entry reverses its original effect first. Balance corrections can also be edited or deleted from Activity. Use **Settings → Manage categories** to create or rename a category. Renames update past transactions and budgets. Categories become removable after their transactions and budgets use other categories.
-- **Spending** compares calendar months and tracks categories, budgets, daily and seven-day allowances, and weekly, monthly or annual bills. Tap a month in the six-month trend to see its category breakdown. The bill summary shows unpaid occurrences due over the next 30 days and overdue in the past 30 days. Open **Payments** to mark or unmark a scheduled occurrence. Record the actual expense once in Activity.
-- **Goals** reserves cash held in a selected savings account. Reservations are excluded from the available cash for other goals and leave balances and net worth unchanged. If an account falls below its reservations after spending or an adjustment, the app shows the shortfall.
-- **Payday** records one income event split across the four accounts. Save percentages or named presets, or request a suggestion based on unpaid bills in the spending summary, uncovered goal reservations and monthly funding needs for dated goals. Available vault cash covers bills first. Remaining unreserved cash offsets goal funding needs in the same account. **Save percentages** changes your defaults for future paydays. All allocations are local records. Make any real transfers in your banking apps.
-- **Plan** separates portfolio value from recorded investment flows. To calculate a gain or loss, provide the opening net investment capital missing from Activity. Choose **Portfolio income or fee** when recording Trading 212 dividends or fees so they count towards portfolio performance without appearing as invested capital. **Update projection** saves the assumptions for each tool on this device and includes them in backups. Conservative, moderate and optimistic scenarios start with annual return assumptions of 2%, 5% and 8%. Income, spending and contributions are yours to set. Projections are hypothetical and show any monthly reduction in cash less debt. They carry a negative opening portfolio as a fixed liability and exclude tax, fees, inflation and interest on cash or debt.
+For a new ledger, use **Home → Edit balances** to enter Bank of Ireland savings, Revolut spending, the future expenses vault, Trading 212 and any outstanding debt. If entering past activity, add that history first and then reconcile to your current balances. The preview lists each correction before you save.
 
-The calendar follows Europe/Dublin for new records. Prior app timestamps retain their original UTC calendar dates. Overview compares the current month with the equivalent elapsed days of the previous month. Cash savings show net flows into the savings accounts. Invested totals show net external flows into Trading 212. Manual balance corrections are tracked separately and excluded from cash flows. Historical net worth is reconstructed from current balances and recorded entries. Unlogged historical adjustments and portfolio changes cannot be reconstructed.
+## Record money once
+
+- **Payday** splits a wage across the four accounts and previews the exact amounts. Save your usual percentages or named presets. Only **Record pay cheque** posts the income. Make any real transfers in your bank apps. Transfers already reflected in a recorded split should be left out of Activity.
+- **One-off** records gifts, net winnings, refunds and other income directly in the receiving bank. For a mixed deposit, choose **Split by source or account** and enter each part once. Check the combined total before saving. Each part can be edited in Activity. These amounts appear separately from wages and leave your payday percentages unchanged.
+- **Keep for fuel** reserves part of an incoming amount inside its existing bank balance. It leaves net worth unchanged and reduces the money available for other uses. **Log fuel** records one expense and uses the reserve in the paying account first. Unused reserves carry forward. The optional monthly Fuel limit resets each month.
+- **Transfer** changes both bank balances together and leaves income, spending and net worth unchanged. When moving reserved fuel money, tick **Move reserved fuel money first**. The app carries up to the amount still reserved in the original bank.
+- **Activity** lets you search, filter and backdate entries. Swipe left or tap Edit. Changing or deleting an entry reverses its previous effect and recalculates fuel reservations in date order. Same-day entries use the order in which you recorded them. **Change history** can undo the last ten changes in this window, latest first. Reloading, erasing or restoring clears this history.
+
+## Home and planning
+
+**Home** shows net worth, spending room, fuel, goals and recent activity. Drag the chart or use the labelled slider. Choose **Customise overview** to hide individual sections. The eye button masks amounts, notes and charts on the dashboard and reports. Edit forms and exports can still expose financial details. Settings includes appearance, backups, category management and optional additional bank accounts, assets or liabilities. Only the original four accounts participate in payday splits.
+
+**Safe to spend** starts with Revolut. It protects your minimum balance, fuel and unpaid bills remaining after unreserved vault funds. It covers the past 30 days of overdue bills through your next payday, inclusive. With no valid payday it uses seven days including today. It assumes zero new income. The fuel calculation protects money earmarked in Revolut plus the portion of the remaining monthly limit that existing reserves cannot cover, including a proportional allowance for later months. The estimate depends on what you have entered. **Test a purchase** previews an expense without posting it.
+
+**Plan → Goals** reserves money already held at BOI or in the vault. Contributions leave balances and net worth unchanged. Available funds exclude prior reservations and fuel. Set a priority, icon and optional deadline to see the required weekly and monthly amounts. An estimated finish uses contributions on at least two distinct dates. A shortfall appears if the underlying balance drops below reservations.
+
+**Plan → Payday → Suggest allocation** previews an editable split. It considers fuel and the Revolut buffer, unpaid bills over the next 30 days or through payday if later, recent overdue payments and existing reservation shortfalls. Available savings offset these needs once. Goals follow in priority order, using monthly amounts for dated goals and the gap for undated emergency funds. The remaining pay covers up to the usual investment share and goes to Revolut. Reserve contributions separately under Goals after you record pay.
+
+**Plan → Forecasts** separates the current portfolio value from recorded investment flows. For gain or loss calculations, set the opening net investment capital missing from Activity. Use **Portfolio income or fee** for dividends or fees. Annual return scenarios of 2%, 5% and 8% are hypothetical. Assumptions are editable and included in backups. Projections carry a negative opening portfolio as a fixed liability and exclude inflation, taxes, fees and interest on cash or debt.
+
+## Insights and statements
+
+- **Spending** compares calendar months and shows category budgets, trends, fuel and recurring bills. The general daily allowance excludes fuel. Use **Payments** to mark a due date as paid and enter the actual expense once in Activity.
+- **Calendar** combines transactions, scheduled bills, goal deadlines and expected payday. Tap a date to review the entries or add a past expense.
+- **Reports** breaks down income sources, largest purchases, fuel, progress and net worth. Choose a month to see that year's spending. **Print / PDF** uses the device print dialogue. Printing from the app requires visible balances.
+- **Activity → Import CSV** previews up to 500 rows in a comma-delimited EUR statement under 2 MB. Include Date, Description and a signed Amount, with expenses negative. Use DD/MM/YYYY or YYYY-MM-DD. Supported status, currency and fee columns are checked. Review invalid rows manually. Each valid row starts skipped. Select an expense category or one-off source to include a row. Check possible duplicates by date, amount and bank. Leave previously recorded entries, internal transfers and wages skipped. Importing updates balances.
+
+New records use Europe/Dublin dates. Legacy timestamps retain their UTC calendar day. Monthly comparisons use equivalent elapsed periods. Net saved is the net flow into BOI and the vault. Invested is the external flow into Trading 212. Balance corrections affect net worth and stay outside income and spending. Historical values use current balances and recorded entries, so missing adjustments or price changes can affect the chart.
 
 ## Install on iPhone
 
@@ -25,9 +47,11 @@ Open the app online once and let the service worker cache the application before
 
 ## Backups and migration
 
-The app keeps the `moneyHQ.v1` storage key and versions the value inside it. The first 2.0 launch converts v1 euro amounts to integer cents, preserves stored current balances and retains an untouched local copy under `moneyHQ.v1.before-v2`. Archived legacy rounding offsets remain in the ledger. Monthly income uses the amount actually booked across the accounts. Release 2.1 adds saved assumptions in data format 4. Earlier 2.0 installations upgrade in place and keep their current balances and recorded entries. An incomplete legacy percentage split is retained in the migration copy and replaced by valid defaults for new payday entries. Early history may have gaps because v1 kept no record of manual balance changes.
+The storage key stays `moneyHQ.v1`. V3 uses data format 5. The first upgrade from formats 2–4 saves the untouched prior JSON at `moneyHQ.v1.before-v3`, available under **Export pre-V3 copy**. Existing balances, ledger entries, categories, goals and saved forecasts carry forward. New preferences start with a zero buffer and no assumed payday. Upgrading adds the Fuel category if missing and leaves other categories intact.
 
-Export JSON in **Settings → Data and backup** before changing devices, updating your installation or clearing browser data. You can restore original v1 and subsequent Money HQ exports. Restoration validates the file before confirmation and keeps the previous payload available as **Export pre-restore copy**. The first v1 snapshot remains available under **Export pre-upgrade copy**. When storage cannot preserve a recovery copy, the app keeps the active records and reports the error. CSV export is suitable for spreadsheets. Use JSON for restoration. Exported files contain your financial records and are unencrypted. This app has no bank connections, cross-device sync or external tracking.
+Original v1 euro records convert to integer cents. That migration keeps a copy at `moneyHQ.v1.before-v2` and preserves legacy rounding differences. Income totals reflect the amounts actually booked. Invalid legacy percentages fall back to valid defaults for new paydays. Early history may have gaps because v1 kept no record of manual balance changes.
+
+Use **Settings → Export backup** before changing devices, updating or clearing browser data. Settings shows when an export was last started. Keep the downloaded file private and check that it saved successfully. **Restore backup** accepts current and older Money HQ JSON, validates before confirmation and keeps a pre-restore copy on this device. If a recovery copy cannot be written, existing records are preserved. Exported JSON, CSV and printed reports contain unencrypted financial details. Use CSV for spreadsheets and JSON to restore. Clearing browser data also removes the local recovery copies.
 
 ## Development and publishing
 
@@ -38,7 +62,7 @@ python3 -m http.server 3000
 npm test
 ```
 
-For browser checks, make Playwright available on Node’s module path. Run:
+For browser checks, make Playwright and its browser binaries available to Node.
 
 ```sh
 node test/browser.cjs

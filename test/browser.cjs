@@ -47,18 +47,153 @@ const legacy = {
   transactions: [{ type: 'expense', amount: 10, category: '<img src=x onerror=alert(1)>', note: '<script>bad</script>', date: '2024-01-30T12:00:00.000Z' }],
 };
 
+// Run these workflows in their own browser storage, leaving the legacy and worker tests independent.
+async function checkV3(browser, base) {
+  const context = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: browserName });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(6000);
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem('moneyHQ.v1')));
+  const dialog = page.locator('#dialog');
+  const action = (root, name) => root.locator(`[data-action="${name}"]`).first().click();
+  const save = async () => {
+    await dialog.locator('#submit').click();
+    await dialog.waitFor({ state: 'hidden' });
+  };
+  const nav = name => page.locator(`#nav [data-id="${name}"]`).click();
+  const undo = async () => {
+    await page.locator('#settings').click();
+    await action(dialog, 'changes');
+    await action(dialog, 'undo');
+    await dialog.waitFor({ state: 'hidden' });
+  };
+  try {
+    await page.goto(base);
+    await page.waitForSelector('.home-head');
+    const before = await page.evaluate(async () => {
+      const { initial } = await import('./js/storage.js');
+      const s = initial();
+      s.version = 4;
+      s.categories = ['Food', 'Transport'];
+      delete s.extras;
+      delete s.preferences;
+      s.balances.boi = 7000;
+      const raw = JSON.stringify(s);
+      localStorage.setItem('moneyHQ.v1', raw);
+      return raw;
+    });
+    await page.reload();
+    await page.waitForSelector('.home-head');
+    assert.equal(await page.evaluate(() => localStorage.getItem('moneyHQ.v1.before-v3')), before);
+    assert.deepEqual(await page.locator('.overview-accounts [data-account]').evaluateAll(nodes =>
+      nodes.map(n => n.dataset.account)), ['boi', 'revolut', 'vault', 't212']);
+    await action(page, 'one-off');
+    await dialog.locator('[name=account]').selectOption('revolut');
+    await dialog.locator('[name=amount]').fill('120');
+    await dialog.locator('[name=fuel]').fill('130');
+    await dialog.locator('#submit').click();
+    await dialog.getByText('Fuel cannot exceed', { exact: false }).waitFor();
+    assert.equal((await state()).transactions.length, 0);
+    await dialog.locator('[name=fuel]').fill('90');
+    await action(dialog, 'add-part');
+    const part = dialog.locator('.deposit-line').last();
+    await part.locator('[name=source]').selectOption('winnings');
+    await part.locator('[name=amount]').fill('30');
+    assert.match(await dialog.locator('#deposit-preview').innerText(), /€150.00/);
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await save();
+    const recorded = await state();
+    assert.equal(recorded.balances.boi, 10000);
+    assert.equal(recorded.balances.revolut, 12000);
+    assert.equal(recorded.transactions.length, 2);
+    assert.equal(recorded.transactions[1].fuel, 9000);
+    assert.equal(await page.locator('.fuel strong').innerText(), '€90.00');
+    assert.equal(await page.locator('.safe strong').innerText(), '€30.00');
+    await action(page, 'log-fuel');
+    assert.equal(await dialog.locator('[name=account]').inputValue(), 'revolut');
+    await dialog.locator('[name=amount]').fill('19.50');
+    await save();
+    assert.equal((await state()).balances.revolut, 10050);
+    assert.equal(await page.locator('.safe strong').innerText(), '€30.00');
+    // Keep this test within one month even on the last day of the month.
+    await action(page, 'safe');
+    await dialog.locator('[name=nextPay]').fill(recorded.transactions[0].date);
+    await save();
+    await action(page, 'fuel');
+    assert.match(await dialog.innerText(), /€70.50/);
+    await action(dialog, 'fuel-budget');
+    assert.equal(await dialog.locator('[name=category]').inputValue(), 'Fuel');
+    await dialog.locator('[name=amount]').fill('100');
+    await save();
+    assert.equal(await page.locator('.fuel strong').innerText(), '€80.50');
+    assert.equal(await page.locator('.safe strong').innerText(), '€20.00');
+    await action(page, 'safe');
+    await action(dialog, 'simulate');
+    await dialog.locator('[name=purchase]').fill('15');
+    assert.match(await dialog.locator('#simulation').innerText(), /€5.00/);
+    await dialog.locator('#close').click();
+    assert.equal((await state()).transactions.length, 3);
+
+    await nav('activity');
+    await page.getByRole('button', { name: /^Edit Fuel on/ }).click();
+    await dialog.locator('[name=amount]').fill('21');
+    await save();
+    assert.equal((await state()).balances.revolut, 9900);
+    await undo();
+    assert.equal((await state()).balances.revolut, 10050);
+    await action(page, 'statement');
+    const date = recorded.transactions[0].date;
+    await dialog.locator('#statement-file').setInputFiles({
+      name: 'statement.csv', mimeType: 'text/csv',
+      buffer: Buffer.from(`Date,Description,Amount\n${date},Pump,-19.50\n${date},"Cafe, lunch",-4.25`),
+    });
+    await dialog.getByText('Possible duplicate').waitFor();
+    assert.deepEqual(await dialog.locator('select').evaluateAll(nodes => nodes.map(n => n.value)), ['', '']);
+    await dialog.locator('[name=entry1]').selectOption('Food');
+    await save();
+    assert.equal((await state()).balances.revolut, 9625);
+    await nav('spending');
+    await page.locator('.switcher [data-id=calendar]').click();
+    assert.match(await page.locator('.dashboard .stack').innerText(), /Cafe, lunch/);
+    await page.locator('.switcher [data-id=reports]').click();
+    const report = await page.locator('#report').innerText();
+    assert.match(report, /Gift\s*€120.00/);
+    assert.match(report, /Net winnings\s*€30.00/);
+    assert.match(report, /Total fuel spending\s*€19.50/);
+    assert.match(report, /Wages\s*€0.00/);
+    assert.match(report, /€196.25/);
+    await page.emulateMedia({ media: 'print' });
+    assert.equal(await page.locator('#nav').isVisible(), false);
+    assert.equal(await page.locator('#report').isVisible(), true);
+    await page.emulateMedia({ media: 'screen' });
+    await page.locator('#privacy').click();
+    await page.waitForSelector('#privacy[aria-pressed=true]');
+    assert.equal(await page.locator('[data-action=print]').count(), 0);
+    assert.doesNotMatch(await page.locator('#report').innerText(), /€\d|Cafe, lunch/);
+    await page.reload();
+    await page.waitForSelector('.home-head');
+    assert.equal((await state()).balances.revolut, 9625);
+    assert.equal((await state()).privacy, true);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function run() {
   const browser = await engine.launch(options);
   let server;
   try {
     if (!process.env.MONEY_HQ_URL) server = await serve();
     const base = process.env.MONEY_HQ_URL || server.url;
+    await checkV3(browser, base);
     const context = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: browserName });
     let page = await context.newPage();
     page.setDefaultTimeout(7000);
     const errors = [];
     const dialogMessages = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => { errors.push(error.message); console.error(error); });
     page.on('dialog', dialog => {
       dialogMessages.push(dialog.message());
       return dialog.accept();
@@ -69,7 +204,15 @@ async function run() {
     await page.unroute(/seed\.html$/);
     await page.goto(base);
     const state = () => page.evaluate(() => JSON.parse(localStorage.getItem('moneyHQ.v1')));
-    const openTab = name => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+    const openTab = async name => {
+      const root = { Overview:'Home', Activity:'Activity', Spending:'Insights', Goals:'Plan', Payday:'Plan',
+        Plan:'Plan', Calendar:'Insights', Reports:'Insights' }[name];
+      await page.getByRole('navigation').getByRole('button', { name: root, exact: true }).click();
+      const section = name === 'Plan' ? 'Forecasts' : name;
+      if (['Payday','Forecasts','Calendar','Reports'].includes(section)) {
+        await page.locator('.switcher').getByRole('button', { name: section, exact: true }).click();
+      }
+    };
     const modal = page.getByRole('dialog');
     const save = async (closes = true) => {
       await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
@@ -77,7 +220,7 @@ async function run() {
     };
     const chart = page.getByRole('slider');
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
-    assert.equal((await state()).version, 4);
+    assert.equal((await state()).version, 5);
     assert.equal((await state()).balances.revolut, 4000);
     assert.match(await page.locator('#main').innerText(), /€150.00/);
     await page.getByRole('button', { name: 'All', exact: true }).click();
@@ -127,11 +270,11 @@ async function run() {
     await modal.getByRole('button', { name: 'Close', exact: true }).click();
 
     await openTab('Spending');
-    await page.getByRole('button', { name: 'Add', exact: true }).first().click();
+    await page.locator('#main').getByRole('button', { name: 'Add', exact: true }).first().click();
     await modal.getByLabel('Monthly limit (€)').fill('50');
     await save();
     assert.match(await page.locator('#main').innerText(), /Daily allowance/);
-    await page.getByRole('button', { name: 'Add', exact: true }).last().click();
+    await page.locator('#main').getByRole('button', { name: 'Add', exact: true }).last().click();
     await modal.getByLabel('Expense name').fill('College travel');
     await modal.getByLabel('Repeats').selectOption('yearly');
     await modal.getByLabel('Amount (€)').fill('18');
@@ -188,7 +331,7 @@ async function run() {
     await modal.getByLabel('Unrecorded net capital (€)', { exact: true }).fill('10.00');
     await save();
     assert.match(await page.locator('#main').innerText(), /Gain \/ loss/);
-    await page.getByRole('button', { name: 'Forecast' }).click();
+    await page.getByRole('button', { name: 'Forecast', exact: true }).click();
     await page.getByLabel('Scenario').selectOption('optimistic');
     await page.getByLabel('Time horizon').selectOption('10');
     await page.getByLabel('Monthly income (€)').fill('100');
@@ -202,7 +345,7 @@ async function run() {
     assert.equal((await state()).plans.forecast.contribution, 1500);
     await page.reload();
     await openTab('Plan');
-    await page.getByRole('button', { name: 'Forecast' }).click();
+    await page.getByRole('button', { name: 'Forecast', exact: true }).click();
     assert.match(await page.locator('#projection-summary').innerText(), /10-year projection at 8%/);
     assert.equal(await page.getByLabel('Monthly investment (€)').inputValue(), '15.00');
 
@@ -242,7 +385,7 @@ async function run() {
         const target = await button.boundingBox();
         assert.ok(target.width >= 44 && target.height >= 44, 'Navigation touch target at ' + width);
       }
-      for (const tab of ['Overview', 'Activity', 'Spending', 'Goals', 'Payday', 'Plan']) {
+      for (const tab of ['Overview', 'Activity', 'Spending', 'Goals', 'Payday', 'Plan', 'Calendar', 'Reports']) {
         await openTab(tab);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, tab + ' at ' + width);
       }
@@ -320,7 +463,7 @@ async function run() {
       await page.close();
       page = replacement;
       page.setDefaultTimeout(7000);
-      page.on('pageerror', error => errors.push(error.message));
+      page.on('pageerror', error => { errors.push(error.message); console.error(error); });
       await page.waitForFunction(async key => !(await caches.has(key)), oldCache);
       await page.goto(base);
       await page.waitForFunction(() => !!navigator.serviceWorker.controller);
@@ -339,7 +482,7 @@ async function run() {
     await page.reload();
     assert.equal((await state()).balances.revolut, 3823);
     assert.equal(errors.length, 0, errors.join('\n'));
-    console.log(browserName + ': migration, charts, editing, goals, spending, payday, forecast, backup, privacy, responsive layout and offline writes passed.');
+    console.log(browserName + ': migration, one-offs, fuel, undo, statements, reports, charts, editing, goals, spending, payday, forecast, backup, privacy, responsive layout and offline writes passed.');
   } finally {
     server?.close();
     await browser.close();

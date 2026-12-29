@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 const root = new URL('../', import.meta.url);
 const assets = [
   'index.html', 'styles.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
-  'js/app.js', 'js/finance.js', 'js/storage.js', 'js/ui.js', 'js/views.js',
+  'js/app.js', 'js/finance.js', 'js/storage.js', 'js/ui.js', 'js/views.js', 'js/dashboard.js', 'js/reports.js', 'js/statement.js', 'js/tools.js',
 ];
 const lines = await Promise.all(assets.map(async asset => {
   const sha = createHash('sha256').update(await readFile(new URL(asset, root))).digest('base64');
