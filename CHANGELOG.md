@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.0.0
+
+- Put the Revolut spending plan, daily amount, upcoming bills and quick actions at the top of Home. Added editable repeat expenses and recent fuel estimates.
+- Added wage history, editable pay suggestions, a next-payday preview and optional goal contributions within a pay split. A pay preview leaves balances untouched.
+- Added purchases from savings goals, emergency fund replenishment, event budgets and bill payments that can link to existing expenses.
+- Added entry review for suggested labels and possible duplicates. Separated reimbursements from income and included them in net flow.
+- Added seven and 30-day reviews, a plan check, what-if scenarios, calendar events and monthly or annual Money HQ Wrapped.
+- Added optional encrypted JSON exports and local undo across reloads. Data format 6 preserves a recovery copy of the previous V3 ledger and keeps the existing account setup.
+- Updated the offline shell and expanded migration, calculation and browser coverage.
+
 ## 3.0.0
 
 - Refreshed the iPhone layout, light and dark themes, app icon and quick actions. Home now has a customisable overview with spending and fuel details.

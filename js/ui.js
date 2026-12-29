@@ -38,7 +38,7 @@ export const signedEuroField = (label, name, value = '') =>
   `<div class="signed-field">${euroField(label, name, value)}
   <button type="button" class="secondary" data-action="toggle-sign" data-id="${name}" aria-label="Change sign for ${label}">±</button></div>`;
 export const dateField = (label, name, value = '', extra = '') =>
-  field(label, name, value, `type="date" min="1900-01-01" ${extra}`);
+  field(label, name, value, `type="date" ${extra.includes('min=') ? '' : 'min="1900-01-01"'} ${extra}`);
 export const stat = (label, value, detail = '') =>
   `<div class="stat"><small>${label}</small><strong>${value}</strong>${detail ? `<small>${detail}</small>` : ''}</div>`;
 
@@ -147,5 +147,5 @@ export function switcher(items, active) {
   return `<div class="switcher" role="group" aria-label="Sections">${items.map(([id, name]) =>
     `<button type="button" data-action="navigate" data-id="${id}" aria-pressed="${active === id}">${name}</button>`).join('')}</div>`;
 }
-export const planTabs = active => switcher([['goals','Goals'],['payday','Payday'],['plan','Forecasts']], active);
-export const insightTabs = active => switcher([['spending','Spending'],['calendar','Calendar'],['reports','Reports']], active);
+export const planTabs = active => switcher([['goals','Goals'],['payday','Payday'],['events','Events'],['plan','Forecasts']], active);
+export const insightTabs = active => switcher([['spending','Spending'],['review','Review'],['calendar','Calendar'],['reports','Reports']], active);

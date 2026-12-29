@@ -187,6 +187,7 @@ async function run() {
   try {
     if (!process.env.MONEY_HQ_URL) server = await serve();
     const base = process.env.MONEY_HQ_URL || server.url;
+    await require('./browser-v4.cjs')(browser, base);
     await checkV3(browser, base);
     const context = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: browserName });
     let page = await context.newPage();
@@ -206,10 +207,10 @@ async function run() {
     const state = () => page.evaluate(() => JSON.parse(localStorage.getItem('moneyHQ.v1')));
     const openTab = async name => {
       const root = { Overview:'Home', Activity:'Activity', Spending:'Insights', Goals:'Plan', Payday:'Plan',
-        Plan:'Plan', Calendar:'Insights', Reports:'Insights' }[name];
+        Plan:'Plan', Events:'Plan', Review:'Insights', Calendar:'Insights', Reports:'Insights' }[name];
       await page.getByRole('navigation').getByRole('button', { name: root, exact: true }).click();
       const section = name === 'Plan' ? 'Forecasts' : name;
-      if (['Payday','Forecasts','Calendar','Reports'].includes(section)) {
+      if (['Payday','Forecasts','Events','Review','Calendar','Reports'].includes(section)) {
         await page.locator('.switcher').getByRole('button', { name: section, exact: true }).click();
       }
     };
@@ -220,7 +221,7 @@ async function run() {
     };
     const chart = page.getByRole('slider');
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
-    assert.equal((await state()).version, 5);
+    assert.equal((await state()).version, 6);
     assert.equal((await state()).balances.revolut, 4000);
     assert.match(await page.locator('#main').innerText(), /€150.00/);
     await page.getByRole('button', { name: 'All', exact: true }).click();
@@ -385,7 +386,7 @@ async function run() {
         const target = await button.boundingBox();
         assert.ok(target.width >= 44 && target.height >= 44, 'Navigation touch target at ' + width);
       }
-      for (const tab of ['Overview', 'Activity', 'Spending', 'Goals', 'Payday', 'Plan', 'Calendar', 'Reports']) {
+      for (const tab of ['Overview', 'Activity', 'Spending', 'Goals', 'Payday', 'Plan', 'Events', 'Review', 'Calendar', 'Reports']) {
         await openTab(tab);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, tab + ' at ' + width);
       }
