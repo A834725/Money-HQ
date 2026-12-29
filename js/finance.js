@@ -5,9 +5,18 @@ export const ACCOUNTS = {
   vault: ['Future expenses vault', 'Upcoming bills and purchases', 'V'],
   t212: ['Trading 212', 'Portfolio value', '212'],
 };
-export const keys = Object.keys(ACCOUNTS);
-export const balanceKeys = [...keys, 'debt'];
-export const defaultCategories = ['Food & coffee', 'Social', 'Transport', 'Shopping', 'Golf & hobbies', 'Subscriptions', 'Other'];
+// Custom accounts can take transfers without changing existing wage splits.
+export const keys = ['boi', 'revolut', 'vault', 't212'];
+export const ledgerKeys = Object.keys(ACCOUNTS);
+export const balanceKeys = [...ledgerKeys, 'debt'];
+export const isDebt = key => key === 'debt' || key.startsWith('loan-');
+export const bankKeys = state => [...ledgerKeys, ...state.extras.filter(x => x.kind === 'bank').map(x => x.id)];
+export const sources = { gift: 'Gift', winnings: 'Net winnings', refund: 'Refund', other: 'Other income' };
+export const goalIcons = { target: 'Target', plane: 'Holiday', shield: 'Safety net', bag: 'Purchase', home: 'Home' };
+export const isFuel = label => label?.trim().toLowerCase() === 'fuel';
+export const fuelCategory = state => state.categories.find(isFuel) || 'Fuel';
+export const defaultPreferences = () => ({ nextPay: null, buffer: 0, hidden: [] });
+export const defaultCategories = ['Food & coffee', 'Social', 'Transport', 'Fuel', 'Shopping', 'Golf & hobbies', 'Subscriptions', 'Other'];
 export const scenarioRates = { conservative: 2, moderate: 5, optimistic: 8 };
 export const defaultPlans = () => ({
   investments: { years: 5, contribution: 0, rate: 5 },
@@ -93,7 +102,7 @@ export function impact(t) {
 }
 export function editTransaction(state, entry, id = entry?.id) {
   if (!id || (entry && entry.id !== id)) throw Error('Invalid transaction ID.');
-  if (entry?.type === 'transfer' && (!keys.includes(entry.account) || !keys.includes(entry.to) || entry.account === entry.to)) {
+  if (entry?.type === 'transfer' && (!bankKeys(state).includes(entry.account) || !bankKeys(state).includes(entry.to) || entry.account === entry.to)) {
     throw Error('Choose two different accounts for the transfer.');
   }
   const index = state.transactions.findIndex(t => t.id === id);
@@ -101,11 +110,12 @@ export function editTransaction(state, entry, id = entry?.id) {
   if (!entry && !previous) throw Error('The transaction no longer exists.');
   const removed = previous ? impact(previous) : balances();
   const added = entry ? impact(entry) : balances();
-  for (const key of balanceKeys) state.balances[key] += added[key] - removed[key];
+  if (entry && entry.type !== 'pay' && !Object.hasOwn(state.balances, entry.account)) throw Error('Unknown account.');
+  for (const key of Object.keys(state.balances)) state.balances[key] += (added[key] ?? 0) - (removed[key] ?? 0);
   if (index >= 0) state.transactions.splice(index, 1, ...(entry ? [entry] : []));
   else state.transactions.unshift(entry);
 }
-export const net = b => sum(keys.map(k => b[k])) - b.debt;
+export const net = b => sum(Object.entries(b).map(([k, value]) => isDebt(k) ? -value : value));
 export function history(state, dates) {
   const transactions = [...state.transactions].sort((a, b) => b.date.localeCompare(a.date));
   let index = 0;
@@ -147,15 +157,27 @@ export function historySeries(state, start, end) {
 }
 export const transactionDay = t => t.date.slice(0, 10);
 export function monthly(state, month, through = monthEnd(month)) {
-  const result = { income: 0, spending: 0, savings: 0, invested: 0, categories: new Map() };
+  const result = { income: 0, wages: 0, oneOff: 0, portfolioIncome: 0, sources: new Map(), spending: 0, savings: 0, invested: 0, categories: new Map() };
   for (const t of state.transactions) {
     if (!t.date.startsWith(month) || transactionDay(t) > through) continue;
     if (t.type === 'expense') {
       result.spending += t.amount;
       result.categories.set(t.category, (result.categories.get(t.category) || 0) + t.amount);
     }
-    if (t.type === 'pay') result.income += sum(Object.values(t.parts));
-    if (t.type === 'income') result.income += t.amount;
+    if (t.type === 'pay') {
+      const booked = sum(Object.values(t.parts));
+      result.income += booked;
+      result.wages += booked;
+    }
+    if (t.type === 'income') {
+      result.income += t.amount;
+      if (t.portfolioResult) result.portfolioIncome += t.amount;
+      else {
+        const source = t.source || 'other';
+        result.oneOff += t.amount;
+        result.sources.set(source, (result.sources.get(source) || 0) + t.amount);
+      }
+    }
     const delta = impact(t);
     if (['pay', 'transfer', 'income', 'expense'].includes(t.type)) {
       result.savings += delta.boi + delta.vault;
@@ -219,38 +241,138 @@ export function billOutlook(recurring, date = today()) {
     upcoming: bills.filter(bill => bill.date >= date),
   };
 }
+// Derive earmarks from the current ledger so backdating, editing and undo all agree.
+// Same-day records replay oldest insertion first. A transfer carries tags only by choice.
+export function fuelFunds(state, date = today()) {
+  const funds = Object.fromEntries(bankKeys(state).map(k => [k, 0]));
+  const events = state.transactions.filter(t => (t.fuel || t.carryFuel || isFuel(t.category)) && transactionDay(t) <= date)
+    .reverse().sort((a, b) => transactionDay(a).localeCompare(transactionDay(b)));
+  for (const t of events) {
+    if (t.type === 'income') funds[t.account] += t.fuel;
+    if (t.type === 'expense') funds[t.account] = Math.max(0, funds[t.account] - t.amount);
+    if (t.type === 'transfer') {
+      const moved = Math.min(t.amount, funds[t.account]);
+      funds[t.account] -= moved;
+      funds[t.to] += moved;
+    }
+  }
+  return funds;
+}
+export function availableForGoal(state, account, date = today()) {
+  return state.balances[account] - reserved(state, account, date) - fuelFunds(state, date)[account];
+}
+export function fuelStats(state, month, date = today()) {
+  const limit = state.budgets.find(b => isFuel(b.category))?.amount || 0;
+  const fills = state.transactions.filter(t => t.type === 'expense' && isFuel(t.category) && t.date.startsWith(month));
+  const spent = sum(fills.map(t => t.amount));
+  const funds = fuelFunds(state, date);
+  const held = sum(Object.values(funds));
+  const backed = sum(Object.entries(funds).map(([key, value]) =>
+    Math.min(value, Math.max(0, state.balances[key] - reserved(state, key, date)))));
+  return { limit, fills, spent, remaining: Math.max(0, limit - spent), funds, held, backed };
+}
+export function spendingPlan(state, date = today()) {
+  const fuel = fuelStats(state, date.slice(0, 7), date);
+  const { nextPay, buffer } = state.preferences;
+  const planned = Boolean(nextPay && nextPay >= date && daysBetween(date, nextPay) <= 366);
+  const end = planned ? nextPay : shiftDay(date, 6);
+  const days = daysBetween(date, end) + 1;
+  const bills = upcomingBills(state.recurring, shiftDay(date, -30), end);
+  const due = sum(bills.map(b => b.amount));
+  const vaultFree = Math.max(0, state.balances.vault - reserved(state, 'vault', date) - fuel.funds.vault);
+  const uncovered = Math.max(0, due - vaultFree);
+  // Cover the unused monthly limit and a pro-rated allowance for any following months.
+  let fuelNeed = fuel.remaining;
+  let start = shiftDay(monthEnd(date), 1);
+  while (start <= end) {
+    const until = monthEnd(start);
+    fuelNeed += Math.ceil(fuel.limit * (1 + daysBetween(start, until > end ? end : until)) / Number(until.slice(-2)));
+    start = shiftDay(until, 1);
+  }
+  // Count a Revolut tag once, even when the balance has dropped below the tag.
+  // Funds at other banks cover a budget only while backed by actual balances.
+  const backedHere = Math.min(fuel.funds.revolut, Math.max(0, state.balances.revolut));
+  const fundedElsewhere = fuel.backed - backedHere;
+  const fuelGap = Math.max(0, fuelNeed - fundedElsewhere - fuel.funds.revolut);
+  const protectedFuel = fuel.funds.revolut + fuelGap;
+  const required = buffer + protectedFuel + uncovered;
+  const balance = state.balances.revolut;
+  const free = Math.max(0, balance - required);
+  return { balance, due, bills, uncovered, buffer, protectedFuel, fuel, fuelNeed, fuelGap, days, end, planned,
+    free, shortfall: Math.max(0, required - balance), daily: Math.floor(free / days),
+    week: Number(BigInt(free) * BigInt(Math.min(days, 7)) / BigInt(days)) };
+}
+export const priorityGoals = state => [...state.goals].sort((a, b) =>
+  (a.priority ?? 2) - (b.priority ?? 2) || (a.deadline || 'z').localeCompare(b.deadline || 'z'));
+export function goalPace(goal, date = today()) {
+  const p = goalProgress(goal, date);
+  const weekly = goal.deadline ? Math.ceil(p.remaining / Math.max(1, daysBetween(date, goal.deadline) / 7)) : null;
+  let status = 'No deadline';
+  if (!p.remaining) status = 'Funded';
+  else if (goal.deadline) {
+    if (goal.deadline < date) status = 'Overdue';
+    else if (goal.deadline === date) status = 'Due today';
+    else if (!p.estimated) status = 'Building history';
+    else if (p.estimated > goal.deadline) status = 'Behind pace';
+    else status = daysBetween(p.estimated, goal.deadline) >= 7 ? 'Ahead' : 'On track';
+  }
+  return { ...p, weekly, status };
+}
 export function suggestion(state, amount, date = today()) {
   if (!Number.isSafeInteger(amount) || amount <= 0 || amount > LIMIT) throw Error('Enter a positive pay amount.');
-  const { overdue, upcoming } = billOutlook(state.recurring, date);
-  const overdueTotal = sum(overdue.map(bill => bill.amount));
-  const bills = overdueTotal + sum(upcoming.map(bill => bill.amount));
-  const needs = ['vault', 'boi'].map(account => {
-    const earmarked = reserved(state, account, date);
+  const plan = spendingPlan(state, date);
+  const windowEnd = shiftDay(date, 29);
+  const unpaid = plan.end >= windowEnd ? plan.bills : upcomingBills(state.recurring, shiftDay(date, -30), windowEnd);
+  const overdueTotal = sum(unpaid.filter(bill => bill.date < date).map(bill => bill.amount));
+  const bills = sum(unpaid.map(bill => bill.amount));
+  const savings = ['vault', 'boi'];
+  // Restoring an underfunded savings reservation also backs that fuel tag.
+  // Leave the same shortfall out of the Revolut top-up.
+  const restoredFuel = sum(savings.map(key => Math.max(0, plan.fuel.funds[key] -
+    Math.max(0, state.balances[key] - reserved(state, key, date)))));
+  const dailyNeeds = Math.max(0, plan.buffer + plan.protectedFuel - Math.min(restoredFuel, plan.fuelGap) - plan.balance);
+  const needs = savings.map(account => {
+    const earmarked = reserved(state, account, date) + plan.fuel.funds[account];
     const balance = state.balances[account];
     const available = Math.max(0, balance - earmarked);
     const billsDue = account === 'vault' ? bills : 0;
-    const goal = sum(state.goals.filter(g => g.account === account).map(g => goalProgress(g, date).monthly || 0));
+    const goals = priorityGoals(state).filter(g => g.account === account).map(g => {
+      const p = goalProgress(g, date);
+      return { priority: g.priority ?? 2, amount: p.monthly ?? (g.kind === 'emergency' ? p.remaining : 0) };
+    });
+    const goal = sum(goals.map(g => g.amount));
     const reserve = Math.max(0, earmarked - Math.max(0, balance));
     const overdraft = earmarked || billsDue || goal ? Math.max(0, -balance) : 0;
     const billsGap = Math.max(0, billsDue - available);
     const goalGap = Math.max(0, goal - Math.max(0, available - billsDue));
-    return { account, goal, reserve, overdraft, billsGap, goalGap, need: reserve + overdraft + billsGap + goalGap };
+    let spare = Math.max(0, available - billsDue);
+    const priorities = goals.map(g => {
+      const offset = Math.min(spare, g.amount);
+      spare -= offset;
+      return { account, priority: g.priority, need: g.amount - offset };
+    });
+    return { account, priorities, goal, reserve, overdraft, billsGap, goalGap, need: reserve + overdraft + billsGap + goalGap };
   });
   let remaining = 10000;
-  const weights = {};
-  for (const { account, need } of needs) {
+  const weights = { boi: 0, vault: 0, revolut: 0 };
+  // Protect fuel money and the buffer, then cover bills and existing reservations.
+  const queue = [{ account: 'revolut', need: dailyNeeds },
+    ...needs.map(n => ({ account: n.account, need: n.need - n.goalGap })),
+    ...needs.flatMap(n => n.priorities).sort((a, b) => a.priority - b.priority)];
+  for (const { account, need } of queue) {
     // Round up to the nearest basis point, capped by the remaining share of this pay.
     const capped = BigInt(Math.min(need, amount));
     const units = Math.min(remaining, Number((capped * 10000n + BigInt(amount) - 1n) / BigInt(amount)));
-    weights[account] = units / 100;
+    weights[account] += units;
     remaining -= units;
   }
   const investing = Math.min(remaining, percentageUnits(state.allocation).t212);
-  weights.t212 = investing / 100;
-  weights.revolut = (remaining - investing) / 100;
+  weights.t212 = investing;
+  weights.revolut += remaining - investing;
+  for (const key of keys) weights[key] /= 100;
   const parts = split(amount, weights);
-  const shortfall = sum(needs.map(({ account, need }) => Math.max(0, need - parts[account])));
-  return { weights, billsGap: needs[0].billsGap, overdueTotal, goals: sum(needs.map(n => n.goal)),
+  const shortfall = Math.max(0, dailyNeeds - parts.revolut) + sum(needs.map(({ account, need }) => Math.max(0, need - parts[account])));
+  return { weights, dailyNeeds, billsGap: needs[0].billsGap, overdueTotal, goals: sum(needs.map(n => n.goal)),
     goalGap: sum(needs.map(n => n.goalGap)), reserveGap: sum(needs.map(n => n.reserve)),
     overdraft: sum(needs.map(n => n.overdraft)), shortfall };
 }
