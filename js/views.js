@@ -1,3 +1,6 @@
+import { findChecks } from './checks.js';
+import { goalFunds, payHistory, goalSchedule } from './cycle.js';
+import { wagePattern } from './review.js';
 import { sources, isFuel, priorityGoals, goalPace, availableForGoal, fuelStats, keys, net, today, shiftDay, shiftMonth, monthEnd,
   monthly, transactionDay, reserved, billOutlook, nextUnpaidBill, sum, investmentFlows,
   project, allowance, scenarioRates } from './finance.js';
@@ -23,6 +26,8 @@ export function transactions(state, entries, editing = true) {
   return entries.map(t => {
     const title = t.portfolioResult ? (t.type === 'income' ? 'Portfolio income' : 'Portfolio expense') : ({ pay: 'Pay cheque', expense: e(t.category), income: sources[t.source] || 'Income', transfer: 'Transfer', adjustment: 'Balance adjustment' })[t.type];
     const account = t.type === 'pay' ? 'Payday allocation' : e(labelAccount(t.account, state)) +
+      (t.eventId ? ' · ' + e(state.events.find(x => x.id === t.eventId)?.name) : '') +
+      (t.goalId ? ' · ' + e(state.goals.find(g => g.id === t.goalId)?.name) : t.billId ? ' · Bill' : '') +
       (t.to ? ' → ' + e(labelAccount(t.to, state)) : '');
     const recorded = t.type === 'pay' ? sum(Object.values(t.parts)) : t.amount;
     const amount = t.type === 'transfer' ? money(state, recorded) : signed(state, t.type === 'expense' ? -recorded : recorded);
@@ -46,12 +51,15 @@ export function overview(state, view) {
 }
 
 export function activity(state, view) {
+  const { suggestions,duplicates } = findChecks(state);
+  const count = suggestions.length + duplicates.length;
   $('main').innerHTML = page('Activity', 'Swipe left or tap Edit to change an entry.', add(),
     `<div class="stack"><section class="card"><div class="filters" id="filters">
     ${field('Search', 'search', view.filters.search, 'type="search" placeholder="Category, note or type"')}
     ${select('Account', 'account', [['', 'All accounts'], ...Object.keys(state.balances).map(k => [k, labelAccount(k, state)])], view.filters.account)}
     ${field('From', 'from', view.filters.from, 'type="date"')}${field('To', 'to', view.filters.to, 'type="date"')}</div></section>
-    <div class="actions">${button('One-off income', 'one-off')}${button('Import CSV', 'statement')}${button('Change history', 'changes')}</div>
+    <div class="row"><small>${view.filters.eventId ? e(state.events.find(x => x.id === view.filters.eventId)?.name) : view.filters.expenses ? 'Expenses' + (view.filters.category ? ' · ' + e(view.filters.category) : '') : 'All activity'}</small>${button('Clear filters','clear-filters','text-button')}</div>
+    <div class="actions">${button('Check entries' + (!state.privacy && count ? ' · ' + count : ''), 'checks',count && !state.privacy ? 'primary' : 'secondary')}${button('One-off income', 'one-off')}${button('Import CSV', 'statement')}${button('Change history', 'changes')}</div>
     ${card('Transactions', '<div id="transaction-list"></div>', button('Export CSV', 'csv', 'text-button'))}</div>`);
   filterActivity(state, view);
 }
@@ -60,7 +68,8 @@ export function filterActivity(state, view) {
   const query = search.trim().toLocaleLowerCase('en-IE');
   const results = ordered(state).filter(t => {
     const date = transactionDay(t);
-    return (!from || date >= from) && (!to || date <= to) &&
+    return (!view.filters.eventId || t.eventId === view.filters.eventId) && (!view.filters.expenses || t.type === 'expense') && (!view.filters.category || t.category === view.filters.category) &&
+      (!from || date >= from) && (!to || date <= to) &&
       (!account || t.account === account || t.to === account || (t.parts && t.parts[account])) &&
       (!query || [t.type, t.type === 'pay' ? 'pay cheque wages' : sources[t.source] || '', t.portfolioResult ? 'portfolio' : '', t.category, t.note, t.account && labelAccount(t.account, state),
         t.to && labelAccount(t.to, state)].join(' ').toLocaleLowerCase('en-IE').includes(query));
@@ -79,6 +88,7 @@ export function filterActivity(state, view) {
 
 export function goals(state) {
   const date = today();
+  const payPattern = payHistory(state);
   const earmarked = Object.fromEntries(['boi', 'vault'].map(k => [k, reserved(state, k, date)]));
   const available = Object.fromEntries(['boi', 'vault'].map(k => [k, availableForGoal(state, k, date)]));
   $('main').innerHTML = page('Savings goals', 'Reserve money already held in your savings accounts.', button('+ New goal', 'goal', 'primary'),
@@ -88,7 +98,9 @@ export function goals(state) {
         remaining < 0 && !state.privacy ? 'Reservations exceed this balance by ' + money(state, -remaining) : money(state, earmarked[k]) + ' in goals · fuel excluded');
     }).join(''))}
     ${priorityGoals(state).map(g => {
-      const p = goalPace(g, date);
+      const p = goalPace(g, date, state.transactions);
+      const funds = goalFunds(state, g, date);
+      const schedule = goalSchedule(state,g,date,false,payPattern);
       const shortfall = available[g.account] < 0;
       const status = state.privacy ? '' : shortfall ? 'Account shortfall' : p.status;
       const title = `<span class="goal-label"><span class="account-icon goal-${g.icon}">${glyph(g.icon)}</span>${e(g.name)}</span>`;
@@ -98,7 +110,13 @@ export function goals(state) {
         ${state.privacy ? '' : progress(p.saved / g.target * 100, 'Goal progress')}
         ${state.privacy ? '' : `<p class="hint spaced">${p.estimated && p.remaining ? 'Estimated finish at recorded pace ' + displayDate(p.estimated) :
         p.remaining ? 'Completion estimate requires a reliable contribution history.' : shortfall ? 'Available cash may not cover all goals linked to this account.' : ''}</p>`}
-        <div class="actions spaced">${button('Add contribution', 'contribution', 'primary', g.id)}${button('Contributions', 'contributions', 'secondary', g.id)}</div>`, button('Edit', 'goal', 'text-button', g.id));
+        ${!state.privacy && schedule?.count && p.remaining ? `<div class="readout spaced">
+          <b>${money(state,schedule.each)} per pay</b>
+          <p class="hint">${schedule.count} estimated paydays left. Saving the full ${state.allocation[g.account]}% ${labelAccount(g.account)} share of your typical pay each time would bring this goal to ${money(state,schedule.projected)}.</p></div>` : ''}
+        ${funds.spent ? `<p class="hint spaced">${money(state,funds.held)} reserved · ${money(state,funds.spent)} used</p>` : ''}
+        <div class="actions spaced">${p.remaining ? button('Add contribution', 'contribution', 'primary', g.id) : ''}
+        ${funds.held ? button('Spend from goal','spend-goal',p.remaining ? 'secondary' : 'primary',g.id) : ''}
+        ${button('Contributions', 'contributions', 'text-button', g.id)}</div>`, button('Edit', 'goal', 'text-button', g.id));
     }).join('') || card('Your goals', empty('Create a goal for an emergency fund, a purchase or any other savings target.'))}</div>`);
 }
 
@@ -163,6 +181,10 @@ export function spending(state, view) {
 
 export function payday(state, view) {
   const values = view.payday;
+  const history = payHistory(state);
+  const choices = priorityGoals(state).filter(g => goalPace(g,today(),state.transactions).remaining).map(g => [g.id,g.name + ' · ' + labelAccount(g.account)]);
+  const selectedGoal = choices.some(([id]) => id === values.goalId) ? values.goalId : '';
+  const fallback = state.preferences.nextPay > today() ? state.preferences.nextPay : '';
   if (state.privacy) {
     $('main').innerHTML = page('Payday', 'Split wages across your accounts.', button('One-off', 'one-off', 'secondary'),
       planTabs('payday') + card('Allocation', empty('Turn off privacy mode to view or edit payday amounts.')));
@@ -173,15 +195,24 @@ export function payday(state, view) {
       ${field('Pay received (€)', 'amount', values.amount, 'inputmode="decimal" maxlength="15" required placeholder="0.00"')}
       ${field('Date received', 'date', values.date, `type="date" min="1900-01-01" max="${today()}" required`)}
       ${keys.map(k => field(labelAccount(k) + ' (%)', k, values.weights[k], 'type="number" min="0" max="100" step="0.01" required')).join('')}</div>
-      <div id="payday-preview"></div><div class="actions">
+      <div class="payday-tools actions">${button('Suggest allocation', 'suggest')}${button('Save percentages', 'save-weights')}</div>
+      ${field('Next payday (optional)','nextPay',values.nextPay ?? fallback,`type="date" min="${today()}" max="${shiftDay(today(),366)}"`)}
+      ${history.estimate ? button('Use ' + displayDate(history.estimate) + ' from your pay history','guess-payday','text-button') : ''}
+      <div id="payday-preview" aria-live="polite"></div>
+      ${choices.length ? `<div class="stack pay-goal">
+        ${select('Save from this pay','goalId',[['','No goal contribution'],...choices],selectedGoal)}
+        <div id="pay-reserve" hidden>${field('Reserve (€)','reserve',values.reserve || '', 'inputmode="decimal" maxlength="15"')}
+        <small class="cap" id="goal-cap"></small><div class="actions">${button('Use target','pace-goal','text-button')}${button('Use max','max-goal','text-button')}</div></div></div>` : ''}
+      <div id="pay-after" aria-live="polite"></div>
+      <div class="actions">
       <button class="primary" type="submit" id="record-payday">Record pay cheque</button>
-      ${button('Suggest allocation', 'suggest')}${button('Save percentages', 'save-weights')}</div>
+      </div>
       <p class="hint">Recording updates your Money HQ balances only. Choose Save percentages to change your defaults. Make any transfers separately in your banking apps.</p>
       <p id="payday-error" class="form-error" role="alert"></p></form>`)}</div>
-    <div class="stack">${card('Allocation presets', state.presets.map(preset => row(e(preset.name),
+    <div class="stack">${history.count ? card('Your pay pattern', wagePattern(state)) : ''}${card('Allocation presets', state.presets.map(preset => row(e(preset.name),
       button('Use', 'apply-preset', 'text-button', preset.id) + button('Edit', 'preset', 'text-button', preset.id),
       keys.map(k => preset.weights[k] + '%').join(' / '))).join('') || empty('Save a set of percentages to reuse it on another payday.'), button('Save preset', 'preset', 'text-button'))}
-    ${card('How suggestions work', '<p class="hint">First cover your Revolut buffer and fuel, then existing reservations and unpaid bills over the next 30 days or through your next payday if later. Goals follow in priority order, using monthly amounts for dated goals and the full gap for undated emergency funds. Spare money goes to your usual investment share and Revolut. Review the split, then reserve contributions under Goals.</p><p id="suggestion-detail" class="hint spaced" aria-live="polite"></p>')}</div></div>`);
+    ${card('How suggestions work', '<p class="hint">First cover your Revolut buffer, event budgets and fuel, then existing reservations and unpaid bills over the next 30 days or through your next payday if later. Goals follow in priority order, using your recent pay frequency for dated goals, monthly amounts if unknown and the full gap for undated emergency funds. Spare money brings the split back towards your saved percentages. You can reserve part of the BOI or vault allocation for one goal when recording pay.</p><p id="suggestion-detail" class="hint spaced" aria-live="polite"></p>')}</div></div>`);
 }
 
 export function planning(state, view) {
@@ -193,13 +224,17 @@ export function planning(state, view) {
   const portfolio = state.balances.t212;
   const flows = investmentFlows(state);
   const gain = state.investmentBasis === null ? null : portfolio - state.investmentBasis - flows.contributed + flows.withdrawn;
+  const basis = state.investmentBasis === null ? 0 : state.investmentBasis + flows.contributed - flows.withdrawn;
+  const total = net(state.balances);
   const planHeader = inv ? 'Compound growth' : 'Estimated net worth';
   const investments = card('Portfolio today', `<div class="stat-grid">
     ${stat('Portfolio value', money(state, portfolio))}${stat('Recorded contributions', money(state, flows.contributed))}
     ${stat('Recorded withdrawals', money(state, flows.withdrawn))}${stat('Gain / loss', gain === null ? '—' : signed(state, gain))}</div>
+    ${!state.privacy && total > 0 ? row('Share of net worth',(100*portfolio/total).toFixed(1)+'%') : ''}
+    ${!state.privacy && basis > 0 && gain !== null ? row('Simple return',(100*gain/basis).toFixed(2)+'%','Gain divided by net capital · no time weighting') : ''}
     <p class="hint spaced">${gain === null ? 'Set the opening net contributions to calculate gain or loss.' : 'Gain or loss uses the opening basis and recorded cash flows.'}</p>`,
     button('Set opening basis', 'basis', 'text-button'));
-  $('main').innerHTML = page('Plan', 'Explore your investments and future net worth.', '',
+  $('main').innerHTML = page('Plan', 'Explore your investments and future net worth.', button('What if?', 'scenario', 'secondary'),
     `${planTabs('plan')}<div class="plan-actions" role="group" aria-label="Planning tools">${[['investments', 'Investments'], ['forecast', 'Forecast']].map(([key, label]) =>
       `<button type="button" data-action="plan-mode" data-id="${key}" aria-pressed="${view.planning === key}">${label}</button>`).join('')}</div>
     <div class="dashboard"><div class="stack"><section class="hero"><div class="eyebrow">${planHeader} · Hypothetical</div>

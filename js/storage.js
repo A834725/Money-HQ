@@ -1,7 +1,11 @@
 import { ledgerKeys, bankKeys, sources, goalIcons, isDebt, isFuel, defaultPreferences, KEY, LIMIT, keys, balanceKeys, balances, defaultCategories, defaultPlans, scenarioRates,
   validDate, today, percentageUnits, sum } from './finance.js';
 
-export const VERSION = 5;
+import { checkLinks } from './cycle.js';
+
+export const VERSION = 6;
+const JOURNAL = KEY + '.undo-v4';
+export const PRE_V4 = KEY + '.before-v4';
 export const PRE_V3 = KEY + '.before-v3';
 export const ORIGINAL = KEY + '.before-v2';
 export const BEFORE_RESTORE = KEY + '.before-restore';
@@ -12,7 +16,7 @@ export function withStorageLock(task) {
 }
 export const initial = () => ({
   version: VERSION, balances: balances(), extras: [], preferences: defaultPreferences(), allocation: { boi: 40, revolut: 30, vault: 20, t212: 10 },
-  transactions: [], goals: [], budgets: [], recurring: [], presets: [], categories: [...defaultCategories],
+  transactions: [], events: [], goals: [], budgets: [], recurring: [], presets: [], categories: [...defaultCategories],
   appearance: 'auto', privacy: false, investmentBasis: null, historyStart: today(), plans: defaultPlans(),
 });
 const fail = label => { throw Error('Invalid ' + label + ' in Money HQ data.'); };
@@ -58,6 +62,7 @@ function transaction(t, accounts = ledgerKeys, all = balanceKeys) {
     note: string(t.note ?? '', 'note', t.legacy === true ? 100000 : 300, true),
   };
   if (t.legacy === true) result.legacy = true;
+  if (t.checked !== undefined) result.checked = oneOf(t.checked, [true], 'review marker');
   if (type === 'pay') {
     result.parts = byKeys(t.parts, keys, (v, k) => integer(v, k, result.legacy ? -LIMIT : 0));
     if (!result.legacy && sum(Object.values(result.parts)) !== result.amount) fail('payday split');
@@ -70,6 +75,12 @@ function transaction(t, accounts = ledgerKeys, all = balanceKeys) {
     if (t.portfolioResult !== true || result.account !== 't212' || !['income', 'expense'].includes(type)) fail('portfolio result');
     result.portfolioResult = true;
   }
+  if (t.billId !== undefined || t.billDue !== undefined) {
+    result.billId = id(t.billId);
+    result.billDue = date(t.billDue);
+  }
+  if (t.eventId !== undefined) result.eventId = id(t.eventId);
+  if (t.goalId !== undefined) result.goalId = id(t.goalId);
   if (t.source !== undefined) {
     if (type !== 'income' || result.portfolioResult) fail('income source');
     result.source = oneOf(t.source, Object.keys(sources), 'income source');
@@ -138,8 +149,8 @@ function plans(value) {
 export function validate(data) {
   if (!object(data)) fail('backup');
   if (data.version === undefined || data.version === 1) return validate(migrate(data));
-  if (![2, 3, 4, VERSION].includes(data.version)) fail('schema version');
-  const current = data.version === VERSION;
+  if (![2, 3, 4, 5, VERSION].includes(data.version)) fail('schema version');
+  const current = data.version >= 5;
   const extras = current ? unique(list(data.extras, 'extra accounts').map(x => {
     if (!object(x)) fail('extra account');
     const kind = oneOf(x.kind, ['bank', 'asset', 'loan'], 'account kind');
@@ -162,6 +173,11 @@ export function validate(data) {
   const result = {
     version: VERSION,
     extras, preferences,
+    events: unique(list(data.events ?? [], 'events').map(x => {
+      if (!object(x) || date(x.start) > date(x.end)) fail('event dates');
+      return {id:id(x.id), name:string(x.name,'event name',80), start:x.start, end:x.end,
+        limit:integer(x.limit,'event budget',1)};
+    })),
     balances: byKeys(data.balances, all, (v, k) => integer(v, k, isDebt(k) ? 0 : -LIMIT)),
     allocation: allocation(data.allocation),
     transactions: unique(list(data.transactions, 'transactions').map(t => transaction(t, accounts, all))),
@@ -178,7 +194,8 @@ export function validate(data) {
         deadline: g.deadline === null ? null : date(g.deadline),
         contributions: unique(entries.map(c => {
           if (!object(c)) fail('contribution');
-          return { id: id(c.id), date: past(c.date), amount: integer(c.amount, 'contribution', 1) };
+          return { id: id(c.id), date: past(c.date), amount: integer(c.amount, 'contribution', 1),
+            ...(c.payId !== undefined ? { payId: id(c.payId) } : {}) };
         })) };
     })),
     recurring: unique(list(data.recurring, 'recurring expenses').map(b => {
@@ -204,6 +221,7 @@ export function validate(data) {
     historyStart: past(data.historyStart),
     plans: data.version >= 4 ? plans(data.plans) : defaultPlans(),
   };
+  checkLinks(result);
   const categories = new Set(result.categories);
   for (const entry of result.transactions) if (entry.type === 'expense') categories.add(entry.category);
   for (const budget of result.budgets) categories.add(budget.category);
@@ -221,6 +239,7 @@ export function validate(data) {
     for (const contribution of goal.contributions) exposure.push(contribution.amount);
   }
   for (const budget of result.budgets) exposure.push(budget.amount);
+  for (const item of result.events) exposure.push(item.limit);
   for (const bill of result.recurring) exposure.push(bill.amount * 5);
   if (sum(exposure) > 1e15) fail('aggregate amount');
   return result;
@@ -241,6 +260,9 @@ export function open(storage, getStorage = () => globalThis.localStorage) {
         if ((decoded.version === undefined || decoded.version === 1) && storage.getItem(ORIGINAL) === null) {
           storage.setItem(ORIGINAL, raw);
         }
+        if (decoded.version === 5 && storage.getItem(PRE_V4) === null) {
+          storage.setItem(PRE_V4, raw);
+        }
         if ([2, 3, 4].includes(decoded.version) && storage.getItem(PRE_V3) === null) {
           storage.setItem(PRE_V3, raw);
         }
@@ -259,7 +281,33 @@ export function open(storage, getStorage = () => globalThis.localStorage) {
     rawBackup: () => raw,
     originalBackup: () => storage?.getItem(ORIGINAL),
     preV3: () => storage?.getItem(PRE_V3),
+    preV4: () => storage?.getItem(PRE_V4),
     previousBackup: () => storage?.getItem(BEFORE_RESTORE),
+    history() {
+      if (!raw || error) return [];
+      try {
+        const cache = JSON.parse(storage.getItem(JOURNAL));
+        if (cache?.current !== raw || !Array.isArray(cache.entries)) return [];
+        return cache.entries.slice(0,10).map(item => ({
+          message:string(item.message,'change',120), time:string(item.time,'time',80), previous:validate(item.previous),
+        }));
+      } catch { return []; }
+    },
+    saveHistory(entries) {
+      // Keep rollback copies small, optional and bound to this exact ledger.
+      // Writing history must never turn a successful transaction into an error.
+      try {
+        if (!raw || error || storage.getItem(KEY) !== raw) return;
+        const batch = entries.slice(0,10);
+        while (batch.length) {
+          const value = JSON.stringify({current:raw,entries:batch});
+          if (value.length < 400000) {
+            try { storage.setItem(JOURNAL,value); return; } catch { /* Try fewer records. */ }
+          }
+          batch.pop();
+        }
+      } catch { /* Memory-only undo is still available. */ }
+    },
     write(candidate, restore = false) {
       if (error && !restore) throw Error('Restore a validated backup to resume editing.');
       if (!storage) throw Error('Browser storage is unavailable.');
@@ -268,6 +316,8 @@ export function open(storage, getStorage = () => globalThis.localStorage) {
       const encoded = JSON.stringify(checked);
       const replacing = restore && raw !== null && raw !== encoded;
       const previous = replacing ? storage.getItem(BEFORE_RESTORE) : null;
+      // Give the active ledger and pre-restore copy first use of browser quota.
+      if (storage.getItem(JOURNAL) !== null) storage.removeItem(JOURNAL);
       if (replacing) {
         try {
           storage.setItem(BEFORE_RESTORE, raw);
@@ -293,9 +343,11 @@ export function open(storage, getStorage = () => globalThis.localStorage) {
     erase() {
       if (!storage) throw Error('Browser storage is unavailable.');
       if (storage.getItem(KEY) !== raw) throw Error('Records changed in another tab. Reload before erasing.');
+      storage.removeItem(JOURNAL);
       storage.removeItem(BEFORE_RESTORE);
       storage.removeItem(ORIGINAL);
       storage.removeItem(PRE_V3);
+      storage.removeItem(PRE_V4);
       storage.removeItem(KEY);
       raw = null;
       error = null;

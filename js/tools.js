@@ -1,3 +1,4 @@
+import { payHistory, fuelPattern } from './cycle.js';
 import { today, shiftDay, fuelCategory, sources, uid, spendingPlan, net, editTransaction,
   validDate, sum } from './finance.js';
 import { $, escape as e, glyph, button, row, empty, amount as money, displayDate, displayMonth, labelAccount,
@@ -76,6 +77,12 @@ export function extraActions({ getState, view, editor, editBudget, displayForm, 
 
   function fuel() {
     const state = getState(), f = spendingPlan(state).fuel;
+    const pattern = fuelPattern(state);
+    const insight = !state.privacy && pattern.count ? `<h3 class="spaced">Recent fill-ups</h3>
+      ${row('Average cost',show(pattern.average),'Last ' + pattern.count + ' entries')}
+      ${pattern.interval ? row('Average gap',pattern.interval + ' days', 'Estimated monthly cost ' + show(pattern.month)) +
+        row('Next fill-up estimate',displayDate(pattern.estimate), 'Based on recorded gaps') :
+        '<p class="hint">Log fuel on three different days to see a timing estimate.</p>'}` : '';
     const entries = Object.entries(f.funds).filter(([, amount]) => amount > 0);
     const budget = f.limit ? row(f.spent > f.limit ? 'Over limit' : 'Remaining', show(Math.abs(f.limit - f.spent)),
       'Monthly limit ' + show(f.limit)) + (state.privacy ? '' : progress(100 * f.spent / f.limit, 'Fuel budget used')) : '';
@@ -86,7 +93,7 @@ export function extraActions({ getState, view, editor, editBudget, displayForm, 
       ${f.held > f.backed && !state.privacy ? '<p class="form-error">Check your balances. Some fuel money is no longer covered.</p>' : ''}
       <p class="hint spaced">Fill-ups use the fuel money in the account you pay from first. It carries over each month. If you move it, choose “Move reserved fuel money first” on the transfer.</p>
       <div class="actions spaced">${button('One-off income','one-off')}${button('Transfer', 'transfer')}</div>
-      <h3 class="spaced">${displayMonth(today().slice(0,7))}</h3>
+      ${insight}<h3 class="spaced">${displayMonth(today().slice(0,7))}</h3>
       ${transactions(state, f.fills.sort((a,b) => b.date.localeCompare(a.date)))}`);
   }
   function logFuel() {
@@ -117,12 +124,13 @@ export function extraActions({ getState, view, editor, editBudget, displayForm, 
       <div>${row('Revolut', show(p.balance))}
       ${row('Fuel protected', show(p.protectedFuel), fuelDetail)}
       ${row('Bills to cover', show(p.uncovered), show(p.due) + ' due, less available vault funds')}
-      ${row('Minimum buffer', show(p.buffer))}</div>
+      ${row('Upcoming events',show(p.eventReserve))}${row('Minimum buffer', show(p.buffer))}</div>
       <p class="hint">Through ${displayDate(p.end)} inclusive. ${p.planned ? '' : 'Using seven days until you set a future payday. '}This estimate includes unpaid bills from the past 30 days through that date and assumes no new income.</p>
       <p class="hint">Fuel covers the money reserved in Revolut and any unmet part of your fuel budget. ${p.fuel.limit ? 'The budget includes ' + show(p.fuel.remaining) + ' left this month' + (futureFuel ? ' and ' + show(futureFuel) + ' for later months' : '') + '.' : 'Set a monthly limit in Fuel to plan for future fill-ups.'}</p>
       ${grid(dateField('Next payday', 'nextPay', p.planned ? p.end : '', `min="${today()}" max="${shiftDay(today(),366)}"`) +
         euroField('Revolut buffer (€)', 'buffer', p.buffer))}
-      ${button('Test a purchase', 'simulate')}</div>`, data => commit(next => {
+      ${payHistory(s).estimate ? button('Use ' + displayDate(payHistory(s).estimate) + ' from pay history','guess-payday','text-button') : ''}
+      <div class="actions">${button('Test a purchase', 'simulate')}${button('What if?', 'scenario')}${button('Bills until payday','agenda')}</div></div>`, data => commit(next => {
         const date = data.get('nextPay') || null;
         if (date && (date < today() || date > shiftDay(today(),366))) throw Error('Choose a payday within a year or clear the date.');
         next.preferences.nextPay = date;
@@ -132,7 +140,7 @@ export function extraActions({ getState, view, editor, editBudget, displayForm, 
   function simulate() {
     const s = getState(), p = spendingPlan(s);
     displayForm('Test a purchase', `<div class="stack">
-      <p class="hint">See what an extra Revolut purchase would leave after bills, fuel and your buffer. This uses your saved plan and records nothing.</p>
+      <p class="hint">See what an extra Revolut purchase would leave after bills, fuel, events and your buffer. This uses your saved plan and records nothing.</p>
       ${euroField('Purchase (€)', 'purchase')}<div aria-live="polite" id="simulation"></div></div>`);
     const input = $('form').elements.purchase;
     input.oninput = () => {
@@ -185,8 +193,8 @@ export function extraActions({ getState, view, editor, editBudget, displayForm, 
     }, 'Account removed.') : undefined });
   }
   function changes() {
-    displayForm('Change history', `<p class="hint">Undo the most recent change first. History holds up to ten changes in this window and clears on reload or restore.</p>
-    ${journal.map(({ message, time }, index) => row(e(message), index ? '' : button('Undo', 'undo', 'secondary'), time)).join('') || empty('No changes in this session.')}`);
+    displayForm('Change history', `<p class="hint">Undo the most recent change first. Up to ten changes are kept on this device when space allows. Restoring or erasing clears history.</p>
+    ${journal.map(({ message, time }, index) => row(e(message), index ? '' : button('Undo', 'undo', 'secondary'), e(time))).join('') || empty('No recent changes.')}`);
   }
 
   function statement() {

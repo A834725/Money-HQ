@@ -1,20 +1,28 @@
 // BEGIN GENERATED SHELL
-const REVISION = '86395f9a8ab9a2d1';
+const REVISION = '933a1db032493f62';
 const FILES = {
-  './index.html': 'sha256-eJ2iQUTkAk4PU03/rXAdNR7V7T7sRk6bMS1LfZEqstY=',
+  './index.html': 'sha256-i0YFdznc1ii1KJWvblWNdJt/8VYPF7RW8Ugt76OZjXI=',
   './styles.css': 'sha256-K6KjIuiyYBZEkWKVXzN+3475fIPEdi9Zprk0cIfp8Wg=',
   './manifest.webmanifest': 'sha256-LKaeY1IWh14CHfrFCDr+aR05MMWWYWdleIZ9KeE4N9U=',
   './icon-192.png': 'sha256-+k99wF/cI+I9rLnlsVusfVzbMXQqVhkwD8ZAiidNvyk=',
   './icon-512.png': 'sha256-sC8qGfAmPirZ9F79WOecFp55jecoGnO0YH7jWl68UDU=',
-  './js/app.js': 'sha256-5kQZKrOdyJ4U33hIe3VjZ+nxNSZp4DcKDMadMGvF734=',
-  './js/finance.js': 'sha256-dfYPfbyMUxm0Kini3B5EgowxhMwzvhvR6RE89lHHd+0=',
-  './js/storage.js': 'sha256-uuOUE/nTWi2wZb0gEKe2qYCgOW21EmVmkn7gB0KcPS4=',
-  './js/ui.js': 'sha256-SNgdxbP5cUC760Yb+3bbVAFTwuFPYO0juvFDymSg28w=',
-  './js/views.js': 'sha256-8kyfQT82+KcqKU+JMC9jBrPDI9CyNQFavp6669K59m8=',
-  './js/dashboard.js': 'sha256-y2CmiKEnrDDUTHqnXSPUxbDmUFhvRLvvkeEwqrrao/A=',
-  './js/reports.js': 'sha256-aVHnU/0EIijUyv5Oc0l6zARbw/2BjMewAKbA+0qQMTQ=',
+  './js/app.js': 'sha256-T33Pn4EesjlAHAspmv3+VMXRBx4htlU0qf+93yNl8hQ=',
+  './js/finance.js': 'sha256-fyvdSu+1cFPNvHHPSjHWsGdCH/2MAOVLrmhlW8T52nM=',
+  './js/storage.js': 'sha256-oxiHFsemCUKXx27hkPHmrRTmFepgLNw+dp2E+0DzBKs=',
+  './js/ui.js': 'sha256-6RrLJumi3lbgW43oJHAunVTakSSEXomKh+ESXp1o+2w=',
+  './js/views.js': 'sha256-hIhKUnAHgqqehk6E+aBJb5ATGBllZF3WPDvVCoTKnXQ=',
+  './js/dashboard.js': 'sha256-gXh58wKacl5rQmbR2QTra474wtMK39DTZ0pHfw32S4k=',
+  './js/reports.js': 'sha256-6vMXHf0mrDh3kN0rPcXbznYOcIwV4+VG1u9UfrgYy0s=',
   './js/statement.js': 'sha256-hM5fatqf1QPHvndyVnrLqh4cZHGBKZtBElBDbfMJ0aQ=',
-  './js/tools.js': 'sha256-4aRaenLGyTtQbebojLJbubJKWQ0pCf3H0D32ClbJS5I=',
+  './js/tools.js': 'sha256-aG/uDh9UDtTDEwSoeNvBskUaHVQl8+p+pmeSYet4mIo=',
+  './js/cycle.js': 'sha256-lQjhpHT8/gdlYplmd8ckm2hMyeInK6kSBlVtSzyMr3I=',
+  './js/review.js': 'sha256-T/FYmKyBKw0PKSaKcbdGlFe0Bc8s8/9jN47GTqk/vcQ=',
+  './js/payments.js': 'sha256-URKKtKBoAXk/tdY1VA8ZmuBXuWeZZ18knYrSNgpzfdw=',
+  './js/checks.js': 'sha256-mapUSMxJIUSWJoPSJmCYdfkJz1yfkrsJhMcIctpvUxQ=',
+  './js/events.js': 'sha256-Uep/281NEUjJC0prAPQieY6i4Din+3pRDL8LHtYhSyo=',
+  './js/insights.js': 'sha256-AyNE+T/SvFhgl+csFKCweWPIq5M5b3MPMw/uh8obCS4=',
+  './js/backup.js': 'sha256-Hzz8XsodYarhHP0ZJnr7BefHEbpjf+po2vHgfvH8hd8=',
+  './v4.css': 'sha256-WeEdFH/sZYxTY3AH/Mb+g3/vSWfH4Ly92sXP3+RTuAk=',
 };
 // END GENERATED SHELL
 

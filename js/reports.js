@@ -1,8 +1,9 @@
 import { history, today, shiftDay, shiftMonth, monthEnd, monthly, transactionDay, sum, impact,
-  goalProgress, sources, billOccurrences, isFuel, net } from './finance.js';
+  sources, billOccurrences, isFuel, net } from './finance.js';
 import { $, escape as e, amount as money, signed, displayDate, displayMonth, button, card,
   page, row, empty, stat, glyph, insightTabs, progress } from './ui.js';
 import { ordered, transactions } from './views.js';
+import { goalFunds } from './cycle.js';
 
 const currentMonth = () => today().slice(0, 7);
 const ym = (month, i) => shiftMonth(month + '-01', i).slice(0, 7);
@@ -28,11 +29,15 @@ export function calendarEvents(state, month) {
   for (const b of state.recurring) {
     const paid = new Set(b.paid);
     for (const due of billOccurrences(b, first, last)) {
-      add(due, { type: 'due', label: b.name, detail: paid.has(due) ? 'Paid' : 'Bill due', amount: b.amount });
+      add(due, { type: 'due', billId:b.id, date:due, label: b.name, detail: paid.has(due) ? 'Paid' : 'Bill due', amount: b.amount });
     }
   }
   for (const g of state.goals) {
     if (g.deadline) add(g.deadline, { type: 'due', label: g.name, detail: 'Goal deadline', amount: g.target });
+  }
+  for (const x of state.events || []) {
+    add(x.start, { type: 'due', label: x.name, detail: x.start === x.end ? 'Event budget' : 'Event starts', amount: x.limit });
+    if (x.start !== x.end) add(x.end, { type: 'due', label: x.name, detail: 'Event ends' });
   }
   const pay = state.preferences.nextPay;
   if (pay && !state.transactions.some(t => t.type === 'pay' && transactionDay(t) === pay)) {
@@ -57,7 +62,9 @@ export function calendar(state, view) {
   const details = entries => {
     const tx = entries.filter(x => x.t).map(x => x.t);
     return entries.filter(x => !x.t).map(item =>
-      row(e(item.label), item.amount ? money(state, item.amount) : '', item.detail)).join('') +
+      item.billId && item.detail === 'Bill due'
+        ? row(e(item.label),button('Log payment','pay-bill','text-button',JSON.stringify([item.billId,item.date])),money(state,item.amount) + ' · Bill due')
+        : row(e(item.label), item.amount ? money(state, item.amount) : '', item.detail)).join('') +
       (tx.length ? transactions(state, tx) : '');
   };
   const deadlines = [...events].sort(([a],[b]) => a.localeCompare(b))
@@ -84,26 +91,29 @@ export function reportData(state, month) {
   const top = entries.filter(t => t.type === 'expense').sort((a, b) => b.amount - a.amount).slice(0, 3);
   const portfolioDelta = sum(entries.map(t => impact(t).t212));
   const fuel = sum([...totals.categories].filter(([key]) => isFuel(key)).map(([, value]) => value));
-  const goals = state.goals.map(g => ({ name: g.name, target: g.target, saved: goalProgress(g, through).saved,
-    added: sum(g.contributions.filter(c => c.date.startsWith(month)).map(c => c.amount)) }));
+  const goals = state.goals.map(g => {
+    const {saved,held} = goalFunds(state,g,through);
+    return { name:g.name, target:g.target, saved, held,
+      added:sum(g.contributions.filter(c => c.date.startsWith(month)).map(c => c.amount)) };
+  });
   return { totals, last, top, fuel, goals, portfolioDelta, change: after.amount - before.amount, closing: after.amount };
 }
 export function reports(state, view) {
   const month = view.reportMonth || currentMonth(), year = month.slice(0, 4);
   const { totals: t, last, top, fuel, goals, portfolioDelta, change, closing } = reportData(state, month);
   const show = value => money(state, value);
-  const keep = t.income - t.spending;
-  const rates = state.privacy || t.income <= 0 ? '—' : (100 * keep / t.income).toFixed(1) + '%';
+  const keep = t.income + t.reimbursements - t.spending;
+  const rates = t.reimbursements ? 'Incl. repayments' : state.privacy || t.income <= 0 ? '—' : (100 * keep / t.income).toFixed(1) + '%';
   const rows = Array.from({ length: year === today().slice(0, 4) ? Number(today().slice(5, 7)) : 12 }, (_, i) => {
     const id = year + '-' + String(i + 1).padStart(2, '0');
     return { id, ...monthly(state, id) };
   });
-  const peak = Math.max(...rows.map(x => x.spending), 1);
+  const peak = Math.max(...rows.flatMap(x => [x.spending,x.income]), 1);
   const annual = `<div class="stat-grid">${stat('Total income', show(sum(rows.map(x => x.income))))}
     ${stat('Total spent', show(sum(rows.map(x => x.spending))))}</div>
-    <div class="trend-list spaced">${rows.map(x => `<button type="button" class="trend-month" data-action="report-month"
-      data-id="${x.id}" aria-pressed="${x.id === month}">${displayMonth(x.id)}<b>${show(x.spending)}</b>
-      ${state.privacy ? '' : progress(100 * x.spending / peak, 'Relative spending')}</button>`).join('')}</div>`;
+    <div class="trend-list spaced">${rows.map(x => `<button type="button" class="trend-month compare-month" data-action="report-month"
+      data-id="${x.id}" aria-pressed="${x.id === month}">${displayMonth(x.id)}<b>${show(x.spending)} spent</b>
+      ${state.privacy ? '' : progress(100 * x.spending / peak, 'Relative spending') + progress(100 * x.income / peak, 'Relative income') + `<small>${show(x.income)} in</small>`}</button>`).join('')}</div>`;
   const achieved = net(state.balances);
   const target = [100000,250000,500000,1000000,2500000,5000000,10000000].find(n => n > achieved);
   $('main').innerHTML = page('Reports', 'Income, spending and progress', state.privacy ? '' :
@@ -112,15 +122,19 @@ export function reports(state, view) {
     <section class="card">${picker(month, 'report-month')}
     <div class="stat-grid">${stat('Income', show(t.income), signed(state, t.income - last.income))}
     ${stat('Spent', show(t.spending), signed(state, t.spending - last.spending))}
-    ${stat('Income retained', show(keep), rates)}${stat('Net worth', show(closing), signed(state, change))}</div>
-    <p class="hint spaced">Income and spending changes compare the previous month over the same period. Retained income includes unspent money. Net worth change includes corrections.</p></section>
+    ${stat('Net flow', show(keep), rates)}${stat('Net worth', show(closing), signed(state, change))}</div>
+    <p class="hint spaced">Income and spending changes compare the previous month over the same period. Net flow includes reimbursements and deducts recorded spending. Net worth change includes corrections.</p></section>
+    ${state.privacy ? '' : `<aside class="wrapped-invite">
+      <span class="recap-mark">${glyph('chart',26)}</span>
+      <h2>Money HQ Wrapped</h2><p>Your money story in five cards.</p>
+      <div class="actions">${button(displayMonth(month),'wrapped','secondary',month)}${button(year,'wrapped','secondary',year)}</div></aside>`}
     ${card('Income sources', row('Wages', show(t.wages)) + [...t.sources].map(([key, value]) => row(sources[key], show(value))).join('') +
-      row('Portfolio income', show(t.portfolioIncome)))}
+      row('Portfolio income', show(t.portfolioIncome)) + row('Reimbursements',show(t.reimbursements),'Excluded from income'))}
     ${card('Largest purchases', transactions(state, top, false) + row('Total fuel spending', show(fuel)))}
     ${card('Savings & investments', row('Net saved in BOI and vault', show(t.savings)) + row('Net invested', show(t.invested)) +
       row('Other portfolio change', signed(state, portfolioDelta - t.invested), 'Including corrections, income and fees') +
-      goals.map(g => row(e(g.name), show(g.added), show(g.saved) + ' reserved of ' + show(g.target))).join(''))}
-    </div><div class="stack">${card(year + ' spending', annual)}
+      goals.map(g => row(e(g.name), show(g.added), show(g.saved) + ' saved of ' + show(g.target) + ' · ' + show(g.held) + ' still reserved')).join(''))}
+    </div><div class="stack">${card(year + ' in and out', annual)}
     ${!state.privacy && target ? card('Next milestone', row('Net worth today', show(achieved), show(target - achieved) + ' to ' + show(target)) +
       progress(100 * achieved / target, 'Net worth milestone')) : ''}</div></div>`);
 }

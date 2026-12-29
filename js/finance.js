@@ -11,7 +11,7 @@ export const ledgerKeys = Object.keys(ACCOUNTS);
 export const balanceKeys = [...ledgerKeys, 'debt'];
 export const isDebt = key => key === 'debt' || key.startsWith('loan-');
 export const bankKeys = state => [...ledgerKeys, ...state.extras.filter(x => x.kind === 'bank').map(x => x.id)];
-export const sources = { gift: 'Gift', winnings: 'Net winnings', refund: 'Refund', other: 'Other income' };
+export const sources = { gift: 'Gift', winnings: 'Net winnings', refund: 'Refund', reimbursement: 'Reimbursement', other: 'Other income' };
 export const goalIcons = { target: 'Target', plane: 'Holiday', shield: 'Safety net', bag: 'Purchase', home: 'Home' };
 export const isFuel = label => label?.trim().toLowerCase() === 'fuel';
 export const fuelCategory = state => state.categories.find(isFuel) || 'Fuel';
@@ -108,6 +108,22 @@ export function editTransaction(state, entry, id = entry?.id) {
   const index = state.transactions.findIndex(t => t.id === id);
   const previous = state.transactions[index];
   if (!entry && !previous) throw Error('The transaction no longer exists.');
+  // Keep the relationship when editing. Deleting a linked entry unwinds its
+  // reservation or paid marker inside the same validated storage write.
+  if (previous?.billId) {
+    if (entry) entry = { ...entry, billId: previous.billId, billDue: previous.billDue };
+    else {
+      const bill = state.recurring.find(b => b.id === previous.billId);
+      if (bill) bill.paid = bill.paid.filter(day => day !== previous.billDue);
+    }
+  }
+  if (previous?.goalId && entry) entry = { ...entry, goalId: previous.goalId };
+  if (previous?.type === 'pay') {
+    for (const goal of state.goals) {
+      if (!entry) goal.contributions = goal.contributions.filter(c => c.payId !== id);
+      else for (const c of goal.contributions) if (c.payId === id) c.date = transactionDay(entry);
+    }
+  }
   const removed = previous ? impact(previous) : balances();
   const added = entry ? impact(entry) : balances();
   if (entry && entry.type !== 'pay' && !Object.hasOwn(state.balances, entry.account)) throw Error('Unknown account.');
@@ -157,7 +173,7 @@ export function historySeries(state, start, end) {
 }
 export const transactionDay = t => t.date.slice(0, 10);
 export function monthly(state, month, through = monthEnd(month)) {
-  const result = { income: 0, wages: 0, oneOff: 0, portfolioIncome: 0, sources: new Map(), spending: 0, savings: 0, invested: 0, categories: new Map() };
+  const result = { income: 0, wages: 0, oneOff: 0, reimbursements: 0, portfolioIncome: 0, sources: new Map(), spending: 0, savings: 0, invested: 0, categories: new Map() };
   for (const t of state.transactions) {
     if (!t.date.startsWith(month) || transactionDay(t) > through) continue;
     if (t.type === 'expense') {
@@ -170,9 +186,10 @@ export function monthly(state, month, through = monthEnd(month)) {
       result.wages += booked;
     }
     if (t.type === 'income') {
-      result.income += t.amount;
+      if (t.source === 'reimbursement') result.reimbursements += t.amount;
+      else result.income += t.amount;
       if (t.portfolioResult) result.portfolioIncome += t.amount;
-      else {
+      else if (t.source !== 'reimbursement') {
         const source = t.source || 'other';
         result.oneOff += t.amount;
         result.sources.set(source, (result.sources.get(source) || 0) + t.amount);
@@ -186,9 +203,13 @@ export function monthly(state, month, through = monthEnd(month)) {
   }
   return result;
 }
-export function goalProgress(goal, date = today()) {
+export function goalProgress(goal, date = today(), transactions = []) {
   const entries = goal.contributions.filter(c => c.date <= date);
-  const saved = sum(entries.map(c => c.amount));
+  // A planned purchase achieves a savings goal. An emergency fund needs
+  // replenishing after use, so its target tracks the remaining reserve.
+  const spent = goal.kind === 'emergency' ? sum(transactions
+    .filter(t => t.goalId === goal.id && transactionDay(t) <= date).map(t => t.amount)) : 0;
+  const saved = sum(entries.map(c => c.amount)) - spent;
   const remaining = Math.max(0, goal.target - saved);
   const months = goal.deadline ? Math.max(1, daysBetween(date, goal.deadline) / 30.4375) : null;
   const dates = [...new Set(entries.map(c => c.date))].sort();
@@ -271,6 +292,16 @@ export function fuelStats(state, month, date = today()) {
     Math.min(value, Math.max(0, state.balances[key] - reserved(state, key, date)))));
   return { limit, fills, spent, remaining: Math.max(0, limit - spent), funds, held, backed };
 }
+export function eventTotals(s, date = today()) {
+  const sums = new Map();
+  for (const t of s.transactions) {
+    if (t.eventId && transactionDay(t) <= date) sums.set(t.eventId,(sums.get(t.eventId) || 0) + t.amount);
+  }
+  return (s.events || []).map(x => {
+    const spent = sums.get(x.id) || 0;
+    return { ...x, spent, left:Math.max(0,x.limit-spent) };
+  });
+}
 export function spendingPlan(state, date = today()) {
   const fuel = fuelStats(state, date.slice(0, 7), date);
   const { nextPay, buffer } = state.preferences;
@@ -295,17 +326,19 @@ export function spendingPlan(state, date = today()) {
   const fundedElsewhere = fuel.backed - backedHere;
   const fuelGap = Math.max(0, fuelNeed - fundedElsewhere - fuel.funds.revolut);
   const protectedFuel = fuel.funds.revolut + fuelGap;
-  const required = buffer + protectedFuel + uncovered;
+  const events = eventTotals(state,date).filter(x => x.end >= date && x.start <= end);
+  const eventReserve = sum(events.map(x => x.left));
+  const required = buffer + protectedFuel + uncovered + eventReserve;
   const balance = state.balances.revolut;
   const free = Math.max(0, balance - required);
-  return { balance, due, bills, uncovered, buffer, protectedFuel, fuel, fuelNeed, fuelGap, days, end, planned,
+  return { balance, due, bills, events, eventReserve, uncovered, buffer, protectedFuel, fuel, fuelNeed, fuelGap, days, end, planned,
     free, shortfall: Math.max(0, required - balance), daily: Math.floor(free / days),
     week: Number(BigInt(free) * BigInt(Math.min(days, 7)) / BigInt(days)) };
 }
 export const priorityGoals = state => [...state.goals].sort((a, b) =>
   (a.priority ?? 2) - (b.priority ?? 2) || (a.deadline || 'z').localeCompare(b.deadline || 'z'));
-export function goalPace(goal, date = today()) {
-  const p = goalProgress(goal, date);
+export function goalPace(goal, date = today(), transactions = []) {
+  const p = goalProgress(goal, date, transactions);
   const weekly = goal.deadline ? Math.ceil(p.remaining / Math.max(1, daysBetween(date, goal.deadline) / 7)) : null;
   let status = 'No deadline';
   if (!p.remaining) status = 'Funded';
@@ -318,7 +351,7 @@ export function goalPace(goal, date = today()) {
   }
   return { ...p, weekly, status };
 }
-export function suggestion(state, amount, date = today()) {
+export function suggestion(state, amount, date = today(), targets = null) {
   if (!Number.isSafeInteger(amount) || amount <= 0 || amount > LIMIT) throw Error('Enter a positive pay amount.');
   const plan = spendingPlan(state, date);
   const windowEnd = shiftDay(date, 29);
@@ -330,15 +363,15 @@ export function suggestion(state, amount, date = today()) {
   // Leave the same shortfall out of the Revolut top-up.
   const restoredFuel = sum(savings.map(key => Math.max(0, plan.fuel.funds[key] -
     Math.max(0, state.balances[key] - reserved(state, key, date)))));
-  const dailyNeeds = Math.max(0, plan.buffer + plan.protectedFuel - Math.min(restoredFuel, plan.fuelGap) - plan.balance);
+  const dailyNeeds = Math.max(0, plan.buffer + plan.eventReserve + plan.protectedFuel - Math.min(restoredFuel, plan.fuelGap) - plan.balance);
   const needs = savings.map(account => {
     const earmarked = reserved(state, account, date) + plan.fuel.funds[account];
     const balance = state.balances[account];
     const available = Math.max(0, balance - earmarked);
     const billsDue = account === 'vault' ? bills : 0;
     const goals = priorityGoals(state).filter(g => g.account === account).map(g => {
-      const p = goalProgress(g, date);
-      return { priority: g.priority ?? 2, amount: p.monthly ?? (g.kind === 'emergency' ? p.remaining : 0) };
+      const p = goalProgress(g, date, state.transactions);
+      return { priority: g.priority ?? 2, amount: targets?.get(g.id) ?? p.monthly ?? (g.kind === 'emergency' ? p.remaining : 0) };
     });
     const goal = sum(goals.map(g => g.amount));
     const reserve = Math.max(0, earmarked - Math.max(0, balance));
@@ -366,9 +399,28 @@ export function suggestion(state, amount, date = today()) {
     weights[account] += units;
     remaining -= units;
   }
-  const investing = Math.min(remaining, percentageUnits(state.allocation).t212);
-  weights.t212 = investing;
-  weights.revolut += remaining - investing;
+  const defaults = percentageUnits(state.allocation);
+  if (targets) {
+    // Start from protected minimums. Fill the missing portions of the saved
+    // split proportionally, using largest remainders for the final basis points.
+    weights.t212 = 0;
+    const gaps = keys.map(k => ({ k, gap:Math.max(0, defaults[k] - weights[k]) }));
+    const total = sum(gaps.map(x => x.gap));
+    if (total) {
+      const pool = remaining;
+      for (const x of gaps) {
+        const part = Math.floor(pool * x.gap / total);
+        weights[x.k] += part;
+        x.rest = pool * x.gap % total;
+        remaining -= part;
+      }
+      gaps.sort((a,b) => b.rest - a.rest).slice(0,remaining).forEach(x => weights[x.k]++);
+    }
+  } else {
+    const investing = Math.min(remaining, defaults.t212);
+    weights.t212 = investing;
+    weights.revolut += remaining - investing;
+  }
   for (const key of keys) weights[key] /= 100;
   const parts = split(amount, weights);
   const shortfall = Math.max(0, dailyNeeds - parts.revolut) + sum(needs.map(({ account, need }) => Math.max(0, need - parts[account])));
@@ -381,6 +433,9 @@ export function reserved(state, account, date = today()) {
   for (const goal of state.goals) {
     if (goal.account !== account) continue;
     for (const entry of goal.contributions) if (entry.date <= date) total += entry.amount;
+  }
+  for (const t of state.transactions) {
+    if (t.goalId && t.account === account && transactionDay(t) <= date) total -= t.amount;
   }
   return total;
 }
